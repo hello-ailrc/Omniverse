@@ -71,7 +71,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 button,
@@ -90,7 +90,7 @@ button {
   outline-offset: 2px;
 }
 .serif {
-  font-family: 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, serif;
+  font-family: 'Source Serif 4 Variable', 'Iowan Old Style', Charter, Georgia, serif;
 }
 
 /* Shared small parts */
@@ -295,7 +295,7 @@ textarea.field {
   line-height: 1.62;
 }
 .article-inner h1 {
-  margin: 8px 0 6px;
+  margin: 8px 0 0.6em;
   font-size: 1.75em;
   line-height: 1.2;
 }
@@ -1048,4 +1048,193 @@ select.btn {
 }
 .sync-form .field {
   flex: none;
+}
+
+/* Rich article content */
+.blk {
+  overflow-wrap: break-word;
+  white-space: pre-line;
+}
+h3.blk.h {
+  font-size: 1.12em;
+}
+h4.blk.h {
+  font-size: 1em;
+}
+.blk a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.blk code,
+.blk.code {
+  font-family: 'JetBrains Mono Variable', ui-monospace, Menlo, Consolas, monospace;
+}
+.blk :not(pre) > code,
+.blk > span > code {
+  font-size: 0.84em;
+  background: var(--line);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.blk sup,
+.blk sub {
+  line-height: 0;
+  font-size: 0.72em;
+}
+.blk.code {
+  white-space: pre;
+  overflow-x: auto;
+  font-size: 0.78em;
+  line-height: 1.6;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  tab-size: 4;
+}
+.blk.code code {
+  background: none;
+  padding: 0;
+  font-size: 1em;
+}
+.blk.li {
+  margin-bottom: 0.5em;
+  padding-left: 1.5em;
+}
+.blk.li[data-n]::before {
+  content: attr(data-n);
+  width: auto;
+  height: auto;
+  top: 0;
+  left: 0;
+  background: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.blk.li.cont::before {
+  display: none;
+}
+.blk.li + :not(.li) {
+  margin-top: 1.05em;
+}
+.blk.img {
+  margin: 1.6em 0;
+}
+.blk.img img,
+.img-wait {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+.img-wait {
+  background: var(--line);
+}
+.img-missing {
+  padding: 20px;
+  border: 1px dashed var(--line2);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.8em;
+  text-align: center;
+}
+.blk.img figcaption {
+  margin-top: 0.7em;
+  font-size: 0.8em;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: center;
+}
+.blk.table {
+  overflow-x: auto;
+  font-size: 0.82em;
+  line-height: 1.45;
+  white-space: normal;
+}
+.blk.table table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+.blk.table th,
+.blk.table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 12px;
+  min-width: 5em;
+  border-bottom: 1px solid var(--line);
+}
+.blk.table th {
+  border-bottom-color: var(--line2);
+  font-weight: 600;
+}
+.blk.math {
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  white-space: normal;
+}
+.blk.embed a {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  text-decoration: none;
+  font-size: 0.85em;
+}
+hr.blk {
+  border: none;
+  border-top: 1px solid var(--line2);
+  margin: 2em auto;
+  width: 30%;
+}
+.issues {
+  font-family: 'Inter Variable', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 24px;
+}
+.issues ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.issues p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.article-end {
+  font-family: 'Inter Variable', system-ui, sans-serif;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.skip-note {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  right: 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--accent);
 }

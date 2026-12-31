@@ -1,4 +1,9 @@
 import type { Metadata, Viewport } from 'next';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/source-serif-4';
+import '@fontsource-variable/source-serif-4/wght-italic.css';
+import '@fontsource-variable/jetbrains-mono';
+import 'katex/dist/katex.min.css';
 import './globals.css';
 import SyncBoot from '@/components/SyncBoot';
 

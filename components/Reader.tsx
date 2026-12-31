@@ -1,14 +1,15 @@
 'use client';
 import Link from 'next/link';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { getDoc, getMarks, newId, putMarks, removeMarks, savePosition } from '@/lib/store';
-import { buildText, segmentsOf, selectionRanges } from '@/lib/text';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { getDoc, getMarks, newId, patchDoc, putMarks, removeMarks, savePosition } from '@/lib/store';
+import { contextOf } from '@/lib/anchor';
+import { readAgain, storeImages } from '@/lib/capture';
+import { buildText, selectionRanges, wordRanges } from '@/lib/text';
 import {
   COLORS,
   TAG_ORDER,
   swatchVar,
   tagOf,
-  type Block,
   type Doc,
   type Mark,
   type MarkColor,
@@ -21,6 +22,7 @@ import { useSettings } from '@/lib/useSettings';
 import { ArrowLeft, ArrowRight, Back, Bolt, Close, Copy, Flag, Headphones, Note, Panel, Pencil, Trash } from './icons';
 import { FlagButton, StyleSwitch, Swatches } from './MarkBar';
 import Listen from './Listen';
+import { BlockView } from './Rich';
 import Rsvp from './Rsvp';
 
 const NO_MARKS: Mark[] = [];
@@ -40,68 +42,6 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   }
   return null;
 }
-
-export function segClass(marks: Mark[], selectedId: string | null, sentence: boolean, word: boolean): string {
-  const cls: string[] = [];
-  if (marks.length) {
-    cls.push('mk');
-    const sorted = [...marks].sort((a, b) => a.createdAt - b.createdAt);
-    const hl = sorted.filter((m) => m.style === 'highlight').pop();
-    const ul = sorted.filter((m) => m.style === 'underline').pop();
-    if (hl) cls.push('hl-' + hl.color);
-    if (ul) cls.push('ul', 'ul-' + ul.color);
-    if (marks.some((m) => m.flag)) cls.push('flagged');
-    if (selectedId && marks.some((m) => m.id === selectedId)) cls.push('sel');
-  }
-  if (sentence) cls.push('tts-sent');
-  if (word) cls.push('tts-word');
-  return cls.join(' ');
-}
-
-const BlockView = memo(function BlockView({
-  block,
-  index,
-  marks,
-  sentence,
-  word,
-  selectedId,
-  onMarkTap,
-}: {
-  block: Block;
-  index: number;
-  marks: Mark[];
-  sentence: TextRange | null;
-  word: TextRange | null;
-  selectedId: string | null;
-  onMarkTap: (id: string) => void;
-}) {
-  const segs = segmentsOf(block.text.length, marks, sentence, word);
-  const Tag = block.type === 'h' ? 'h2' : 'p';
-  return (
-    <Tag className={'blk ' + block.type} data-b={index}>
-      {segs.map((s) => {
-        const cls = segClass(s.marks, selectedId, s.sentence, s.word);
-        const top = s.marks.length ? [...s.marks].sort((a, b) => b.createdAt - a.createdAt)[0] : null;
-        return (
-          <span
-            key={s.start}
-            className={cls || undefined}
-            onClick={
-              top
-                ? () => {
-                    const sel = window.getSelection();
-                    if (!sel || sel.isCollapsed) onMarkTap(top.id);
-                  }
-                : undefined
-            }
-          >
-            {block.text.slice(s.start, s.end)}
-          </span>
-        );
-      })}
-    </Tag>
-  );
-});
 
 function Notebook({
   marks,
@@ -145,6 +85,7 @@ function Notebook({
             <button className="nb-item" key={m.id} onClick={() => onOpen(m)}>
               <span style={{ flex: 1 }}>
                 {m.text}
+                {m.block < 0 && <span className="nb-note">No longer in the article</span>}
                 {m.note && <span className="nb-note">{m.note}</span>}
               </span>
               {m.flag && <span className="nb-flag" role="img" aria-label="Flagged to reference later" />}
@@ -351,7 +292,7 @@ export default function Reader({ id }: { id: string }) {
 
   const say = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(''), 1800);
+    window.setTimeout(() => setToast(''), Math.max(1800, msg.length * 60));
   }, []);
 
   // Every local edit bumps this, so a reload started before the edit is redone after it.
@@ -374,7 +315,12 @@ export default function Reader({ id }: { id: string }) {
     };
     const onChanged = (e: Event) => {
       const docs = (e as CustomEvent<{ docs: string[] }>).detail?.docs ?? [];
-      if (docs.includes(id)) reload();
+      if (!docs.includes(id)) return;
+      reload();
+      // The text or its pictures may have changed too. Reading further elsewhere does not redraw it.
+      getDoc(id).then((d) => {
+        if (d) setDoc((cur) => (cur && cur.contentAt === d.contentAt && cur.bytes === d.bytes ? cur : d));
+      });
     };
     window.addEventListener('omniverse:changed', onChanged);
     return () => window.removeEventListener('omniverse:changed', onChanged);
@@ -394,6 +340,7 @@ export default function Reader({ id }: { id: string }) {
         style,
         flag,
         text: doc.blocks[r.block].text.slice(r.start, r.end),
+        ...contextOf(doc.blocks, r.block, r.start, r.end),
         createdAt: now + k,
       }));
       setLocal([...marksRef.current, ...made]);
@@ -465,8 +412,8 @@ export default function Reader({ id }: { id: string }) {
   // Grow or shrink a mark by one word at either end.
   const resizeSelected = (edge: 'start' | 'end', dir: -1 | 1) => {
     const m = marksRef.current.find((x) => x.id === selectedId);
-    if (!m || !doc) return;
-    const toks = model.tokens.filter((t) => t.block === m.block);
+    if (!m || !doc || m.block < 0) return;
+    const toks = wordRanges(doc.blocks[m.block].text);
     let { start, end } = m;
     if (edge === 'start') {
       const t = dir < 0 ? [...toks].reverse().find((x) => x.start < start) : toks.find((x) => x.start > start && x.start < end);
@@ -476,7 +423,7 @@ export default function Reader({ id }: { id: string }) {
       if (t) end = t.end;
     }
     if (start === m.start && end === m.end) return;
-    patchMark(m.id, { start, end, text: doc.blocks[m.block].text.slice(start, end) });
+    patchMark(m.id, { start, end, text: doc.blocks[m.block].text.slice(start, end), ...contextOf(doc.blocks, m.block, start, end) });
   };
 
   const noteSelected = () => {
@@ -610,7 +557,7 @@ export default function Reader({ id }: { id: string }) {
   }, [rsvp, pickColor, pickStyle, toggleFlag, removeSelected, selectedId]);
 
   const scrollToBlock = useCallback((block: number, smooth = true) => {
-    const el = articleRef.current?.querySelector(`[data-b="${block}"]`);
+    const el = articleRef.current?.querySelector(`[data-blk="${block}"]`);
     el?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
@@ -641,10 +588,12 @@ export default function Reader({ id }: { id: string }) {
       timer = window.setTimeout(() => {
         if (listening || rsvp) return;
         const top = el.getBoundingClientRect().top + 90;
-        const blocks = Array.from(el.querySelectorAll<HTMLElement>('[data-b]'));
+        const blocks = Array.from(el.querySelectorAll<HTMLElement>('[data-blk]'));
         const first = blocks.find((b) => b.getBoundingClientRect().bottom > top);
         if (!first) return;
-        const tok = model.tokens.find((t) => t.block === Number(first.dataset.b));
+        // Pictures and code hold no words to count, so take the next words after them.
+        const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+        const tok = atEnd ? model.tokens[model.tokens.length - 1] : model.tokens.find((t) => t.block >= Number(first.dataset.blk));
         if (tok) {
           setPos(tok.i);
           savePosition(id, tok.i);
@@ -676,6 +625,11 @@ export default function Reader({ id }: { id: string }) {
 
   // Keep the pop-up next to the tapped mark, below it when there is room and above it otherwise.
   const placePopup = useCallback(() => {
+    if (marksRef.current.find((m) => m.id === selectedId)?.block === -1) {
+      const width = Math.min(376, window.innerWidth - 16);
+      setPopPos({ top: 80, left: Math.max(8, (window.innerWidth - width) / 2), width });
+      return;
+    }
     const els = selectedId ? articleRef.current?.querySelectorAll('.mk.sel') : null;
     if (!els || els.length === 0) {
       setPopPos(null);
@@ -720,6 +674,35 @@ export default function Reader({ id }: { id: string }) {
     if (ttsSent) savePosition(id, ttsSent.first);
   }, [ttsSent, id]);
 
+  // Follow a link to a footnote or section inside the article.
+  const jumpTo = useCallback(
+    (anchor: string) => {
+      let name = anchor;
+      try {
+        name = decodeURIComponent(anchor);
+      } catch {
+        // not encoded: use as it is
+      }
+      const block = doc?.blocks.findIndex((b) => b.ids?.includes(name)) ?? -1;
+      if (block >= 0) scrollToBlock(block);
+      else say('That part was not saved');
+    },
+    [doc, scrollToBlock, say],
+  );
+
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async (stored: boolean) => {
+    setRefreshing(true);
+    try {
+      const got = await readAgain(id, stored);
+      void storeImages(id);
+      say(got.issues.length ? 'Read again, but something may still be missing' : 'Article updated');
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'That did not work');
+    }
+    setRefreshing(false);
+  };
+
   const onMarkTap = useCallback((markId: string) => setSelectedId((cur) => (cur === markId ? null : markId)), []);
 
   // "Mark this sentence" from the listening panel or RSVP. Uses selected words if there are any.
@@ -759,7 +742,7 @@ export default function Reader({ id }: { id: string }) {
   const shownColor = selected ? selected.color : settings.armedColor;
   const shownStyle = selected ? selected.style : settings.armedStyle;
   const showNotebook = isPhone ? phoneNotebook && !listening : settings.notebook;
-  const pct = model.tokens.length ? Math.round((pos / model.tokens.length) * 100) : 0;
+  const pct = model.tokens.length ? Math.round(((pos + 1) / model.tokens.length) * 100) : 0;
 
   return (
     <div className={'reader' + (settings.penMode ? ' pen-on' : '') + (listening ? ' is-listening' : '')}>
@@ -841,14 +824,42 @@ export default function Reader({ id }: { id: string }) {
           }}
         >
           <div className="article-inner serif" data-scope="article">
-            <p className="label" style={{ fontFamily: 'Inter, system-ui, sans-serif', margin: 0 }}>
+            <p className="label" style={{ fontFamily: "'Inter Variable', system-ui, sans-serif", margin: 0 }}>
               {[doc.site, `${Math.max(1, Math.round(doc.words / 230))} min`].filter(Boolean).join(' · ')}
             </p>
             <h1>{doc.title}</h1>
             {doc.byline && (
-              <p className="muted" style={{ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, marginTop: 0 }}>
+              <p className="muted" style={{ fontFamily: "'Inter Variable', system-ui, sans-serif", fontSize: 14, marginTop: 0 }}>
                 {doc.byline}
               </p>
+            )}
+            {!!doc.issues?.length && (
+              <aside className="issues" aria-label="This save may be incomplete">
+                <strong>This save may be incomplete</strong>
+                <ul>
+                  {doc.issues.map((x) => (
+                    <li key={x.code}>{x.message}</li>
+                  ))}
+                </ul>
+                <p>Open the original and save it with the browser extension to capture the page as you see it.</p>
+                <div className="add-row">
+                  <a className="btn sm" href={doc.url} target="_blank" rel="noopener noreferrer">
+                    Open original
+                  </a>
+                  <button className="btn sm" disabled={refreshing} onClick={() => void refresh(false)}>
+                    {refreshing ? 'Trying' : 'Try again'}
+                  </button>
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setDoc({ ...doc, issues: [] });
+                      void patchDoc(id, () => ({ issues: [] }));
+                    }}
+                  >
+                    It looks fine
+                  </button>
+                </div>
+              </aside>
             )}
             {doc.blocks.map((b, i) => (
               <BlockView
@@ -859,9 +870,24 @@ export default function Reader({ id }: { id: string }) {
                 sentence={ttsSent && ttsSent.block === i ? ttsSent : null}
                 word={ttsTok && ttsTok.block === i ? ttsTok : null}
                 selectedId={selectedId}
+                asset={b.src ? doc.assets?.[b.src] : undefined}
                 onMarkTap={onMarkTap}
+                onJump={jumpTo}
               />
             ))}
+            {doc.url && (
+              <footer className="article-end">
+                <a className="btn" href={doc.url} target="_blank" rel="noopener noreferrer">
+                  Open original
+                </a>
+                <button className="btn" disabled={refreshing} onClick={() => void refresh(false)}>
+                  {refreshing ? 'Reading' : 'Fetch again'}
+                </button>
+                <button className="btn" disabled={refreshing} onClick={() => void refresh(true)} title="Uses the copy kept when you saved it">
+                  Rebuild from saved copy
+                </button>
+              </footer>
+            )}
           </div>
         </main>
 

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { signIn, signOut, signUp, syncNow, useSyncStatus, type SyncStatus } from '@/lib/sync';
+import { listDocs } from '@/lib/store';
 import { Close, Cloud } from './icons';
 
 function label(s: SyncStatus): string {
@@ -38,6 +39,12 @@ export default function SyncPanel() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [, tick] = useState(0);
+
+  // Free Supabase projects have limited file storage, so show how much the library uses.
+  const [used, setUsed] = useState(0);
+  useEffect(() => {
+    if (open) void listDocs().then((d) => setUsed(d.reduce((n, x) => n + (x.bytes ?? 0), 0)));
+  }, [open]);
 
   // Keep "2 min ago" current while the panel is open.
   useEffect(() => {
@@ -144,6 +151,9 @@ export default function SyncPanel() {
                 {s.state === 'offline' && 'Offline. Changes are kept on this device and sync when you are back online.'}
                 {s.state === 'error' && (s.message ?? 'Sync failed.')}
                 {s.pending > 0 && s.state !== 'syncing' && ` ${s.pending} ${s.pending === 1 ? 'change' : 'changes'} waiting.`}
+              </p>
+              <p className="muted" style={{ margin: 0 }}>
+                Page copies and pictures use {used < 1e6 ? `${Math.round(used / 1e3)} KB` : `${(used / 1e6).toFixed(1)} MB`} of storage.
               </p>
               <div className="add-row">
                 <button className="btn primary" onClick={() => void syncNow()} disabled={s.state === 'syncing'}>

@@ -2,10 +2,14 @@
 // Cloud sync with Supabase. The device keeps working offline; this engine sends the
 // outbox to the server and brings in changes made on other devices.
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
-import { del, get, set } from 'idb-keyval';
 import { useEffect, useState } from 'react';
 import * as store from './store';
-import type { Block, Doc, Mark, MarkColor, MarkStyle } from './types';
+import type { Asset, Block, Doc, Issue, Mark, MarkColor, MarkStyle } from './types';
+
+const { del, get, set } = store;
+const DOCS = 'articles';
+const MARKS = 'article_marks';
+const BUCKET = 'library';
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
 const KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -122,8 +126,8 @@ function startRealtime(uid: string): void {
   if (!c || channel) return;
   channel = c
     .channel('omniverse-sync')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'docs', filter: `user_id=eq.${uid}` }, () => schedule(600))
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'marks', filter: `user_id=eq.${uid}` }, () => schedule(600))
+    .on('postgres_changes', { event: '*', schema: 'public', table: DOCS, filter: `user_id=eq.${uid}` }, () => schedule(600))
+    .on('postgres_changes', { event: '*', schema: 'public', table: MARKS, filter: `user_id=eq.${uid}` }, () => schedule(600))
     .subscribe();
 }
 
@@ -201,6 +205,14 @@ function docRow(uid: string, d: Doc) {
     words: d.words,
     pos: d.pos,
     blocks: d.blocks,
+    excerpt: d.excerpt ?? null,
+    image: d.image ?? null,
+    lang: d.lang ?? null,
+    published: d.published ?? null,
+    issues: d.issues ?? [],
+    assets: d.assets ?? {},
+    bytes: d.bytes ?? 0,
+    content_at: d.contentAt ?? 0,
     deleted: false,
     updated_at: d.updatedAt ?? d.savedAt,
   };
@@ -219,6 +231,8 @@ function markRow(uid: string, docId: string, m: Mark) {
     flag: m.flag,
     note: m.note ?? null,
     text: m.text,
+    before: m.before ?? null,
+    after: m.after ?? null,
     created_at: m.createdAt,
     deleted: false,
     updated_at: m.updatedAt ?? m.createdAt,
@@ -246,7 +260,7 @@ async function push(): Promise<void> {
         sent.push([key, item.t]);
       }
     }
-    for (const part of chunks(rows, 200)) check(await c.from('marks').upsert(part, { onConflict: 'user_id,id' }));
+    for (const part of chunks(rows, 200)) check(await c.from(MARKS).upsert(part, { onConflict: 'user_id,id' }));
     await store.clearOutbox(sent);
   }
 
@@ -256,7 +270,7 @@ async function push(): Promise<void> {
     const t = Math.max(...part.map(([, v]) => v.t));
     check(
       await c
-        .from('marks')
+        .from(MARKS)
         .update({ deleted: true, updated_at: t })
         .eq('user_id', uid)
         .in(
@@ -275,7 +289,7 @@ async function push(): Promise<void> {
       const d = await store.getDoc(key.slice(2));
       if (d) rows.push(docRow(uid, d));
     }
-    if (rows.length) check(await c.from('docs').upsert(rows, { onConflict: 'user_id,id' }));
+    if (rows.length) check(await c.from(DOCS).upsert(rows, { onConflict: 'user_id,id' }));
     await store.clearOutbox(part.map(([k, v]) => [k, v.t]));
   }
   for (const [key, item] of entries.filter(([k, v]) => k.startsWith('d:') && v.op === 'pos')) {
@@ -283,7 +297,7 @@ async function push(): Promise<void> {
     if (d) {
       check(
         await c
-          .from('docs')
+          .from(DOCS)
           .update({ pos: d.pos, updated_at: d.updatedAt ?? item.t })
           .eq('user_id', uid)
           .eq('id', d.id),
@@ -292,17 +306,19 @@ async function push(): Promise<void> {
     await store.clearOutbox([[key, item.t]]);
   }
 
-  // Articles: deleted, with their marks. The stored text is cleared to save space.
+  // Articles: deleted, with their marks. The stored text, page copy and pictures go too.
   for (const [key, item] of entries.filter(([k, v]) => k.startsWith('d:') && v.op === 'delete')) {
     const id = key.slice(2);
     check(
       await c
-        .from('docs')
-        .update({ deleted: true, blocks: [], updated_at: item.t })
+        .from(DOCS)
+        .update({ deleted: true, blocks: [], assets: {}, bytes: 0, updated_at: item.t })
         .eq('user_id', uid)
         .eq('id', id),
     );
-    check(await c.from('marks').update({ deleted: true, updated_at: item.t }).eq('user_id', uid).eq('doc_id', id));
+    check(await c.from(MARKS).update({ deleted: true, updated_at: item.t }).eq('user_id', uid).eq('doc_id', id));
+    const files = check(await c.storage.from(BUCKET).list(`${uid}/${id}`, { limit: 1000 })) ?? [];
+    if (files.length) check(await c.storage.from(BUCKET).remove(files.map((f) => `${uid}/${id}/${f.name}`)));
     await store.clearOutbox([[key, item.t]]);
   }
 }
@@ -351,6 +367,14 @@ type DocRow = {
   saved_at: number;
   words: number;
   pos: number;
+  excerpt: string | null;
+  image: string | null;
+  lang: string | null;
+  published: string | null;
+  issues: Issue[];
+  assets: Record<string, Asset>;
+  bytes: number;
+  content_at: number;
   deleted: boolean;
   updated_at: number;
   synced_at: string;
@@ -367,6 +391,8 @@ type MarkRow = {
   flag: boolean;
   note: string | null;
   text: string;
+  before: string | null;
+  after: string | null;
   created_at: number;
   deleted: boolean;
   updated_at: number;
@@ -377,17 +403,21 @@ async function pull(): Promise<void> {
   const c = sb()!;
   const uid = session!.user.id;
 
-  // Articles: the list first, then the full text only for ones this device lacks.
+  // Articles: the list first, then the full text only where this device lacks it or has an older version.
   const docs = await pullRows<DocRow>(
-    'docs',
-    'id,title,url,site,byline,saved_at,words,pos,deleted,updated_at,synced_at',
+    DOCS,
+    'id,title,url,site,byline,saved_at,words,pos,deleted,updated_at,synced_at,excerpt,image,lang,published,issues,assets,bytes,content_at',
     'sync:cursor:docs',
   );
   const missing: string[] = [];
-  for (const r of docs.rows) if (!r.deleted && !(await store.getDoc(r.id))) missing.push(r.id);
+  for (const r of docs.rows) {
+    if (r.deleted) continue;
+    const local = await store.getDoc(r.id);
+    if (!local || (local.contentAt ?? 0) < Number(r.content_at)) missing.push(r.id);
+  }
   const blocks: Record<string, Block[]> = {};
   for (const part of chunks(missing, 20)) {
-    const got = check(await c.from('docs').select('id,blocks').eq('user_id', uid).in('id', part)) as unknown as {
+    const got = check(await c.from(DOCS).select('id,blocks').eq('user_id', uid).in('id', part)) as unknown as {
       id: string;
       blocks: Block[];
     }[];
@@ -405,6 +435,14 @@ async function pull(): Promise<void> {
       savedAt: Number(r.saved_at),
       words: r.words,
       pos: r.pos,
+      excerpt: r.excerpt ?? undefined,
+      image: r.image ?? undefined,
+      lang: r.lang ?? undefined,
+      published: r.published ?? undefined,
+      issues: r.issues ?? [],
+      assets: r.assets ?? {},
+      bytes: r.bytes,
+      contentAt: Number(r.content_at),
       deleted: r.deleted,
       updatedAt: Number(r.updated_at),
     })),
@@ -414,8 +452,8 @@ async function pull(): Promise<void> {
 
   // Marks.
   const marks = await pullRows<MarkRow>(
-    'marks',
-    'id,doc_id,block,start_offset,end_offset,color,style,flag,note,text,created_at,deleted,updated_at,synced_at',
+    MARKS,
+    'id,doc_id,block,start_offset,end_offset,color,style,flag,note,text,before,after,created_at,deleted,updated_at,synced_at',
     'sync:cursor:marks',
   );
   await store.applyRemoteMarks(
@@ -430,12 +468,26 @@ async function pull(): Promise<void> {
       flag: r.flag,
       note: r.note ?? undefined,
       text: r.text,
+      before: r.before ?? undefined,
+      after: r.after ?? undefined,
       createdAt: Number(r.created_at),
       deleted: r.deleted,
       updatedAt: Number(r.updated_at),
     })),
   );
   if (marks.next) await set('sync:cursor:marks', marks.next);
+}
+
+/* ---------- For the server routes and stored pictures ---------- */
+
+export async function accessToken(): Promise<string | null> {
+  const got = await sb()?.auth.getSession();
+  return got?.data.session?.access_token ?? null;
+}
+
+export async function downloadImage(path: string): Promise<Blob | null> {
+  const got = await sb()?.storage.from(BUCKET).download(path);
+  return got?.data ?? null;
 }
 
 /* ---------- Signing in and out ---------- */

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { save, storeImages } from '@/lib/capture';
 import { deleteDoc, getAllMarks, listDocs, newId, saveDoc } from '@/lib/store';
 import { buildText } from '@/lib/text';
 import { TAG_ORDER, swatchVar, tagOf, type Block, type Doc, type DocMeta, type Mark } from '@/lib/types';
@@ -163,14 +164,9 @@ export default function Library() {
     setError('');
     try {
       const target = /^https?:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim();
-      const res = await fetch('/api/extract', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ url: target }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'The page could not be saved.');
-      await store({ title: data.title, url: target, site: data.site, byline: data.byline, blocks: data.blocks });
+      const got = await save({ url: target });
+      void storeImages(got.id);
+      setDocs(await listDocs());
       setUrl('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The page could not be saved.');
@@ -273,7 +269,7 @@ export default function Library() {
                 <Link href={`/read/${d.id}`}>
                   <span className="doc-title serif">{d.title}</span>
                   <span className="doc-meta">
-                    {[d.site, `${Math.max(1, Math.round(d.words / 230))} min`, pct > 0 ? `${pct}% read` : null]
+                    {[d.site, `${Math.max(1, Math.round(d.words / 230))} min`, pct > 0 ? `${pct}% read` : null, d.issues?.length ? 'May be incomplete' : null]
                       .filter(Boolean)
                       .join(' · ')}
                   </span>

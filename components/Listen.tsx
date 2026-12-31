@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { pivotIndex, segmentsOf, type TextModel } from '@/lib/text';
+import { pivotIndex, segmentsOf, skippedBefore, type TextModel } from '@/lib/text';
 import type { Doc, MarkColor, Settings, TextRange } from '@/lib/types';
 import { SPOKEN_WPM, useSpeech } from '@/lib/useSpeech';
 import { ChevronDown, Close, NextSentence, Pause, Play, PrevSentence } from './icons';
@@ -103,6 +103,7 @@ export default function Listen({
   }
   if (!tok || !sent) return null;
 
+  const skipped = skippedBefore(doc.blocks, sent.block);
   const textOf = (s: { block: number; start: number; end: number } | undefined) =>
     s ? doc.blocks[s.block].text.slice(s.start, s.end) : '';
   const prev = sentences[sent.i - 1];
@@ -115,7 +116,7 @@ export default function Listen({
   return (
     <section className="now" aria-label="Now reading">
       <div className="now-head">
-        <span className="label">Now reading</span>
+        <span className="label">Now reading{skipped && ` · after ${skipped}`}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div className="seg">
             <button aria-pressed={view === 'sentence'} onClick={() => setView('sentence')}>

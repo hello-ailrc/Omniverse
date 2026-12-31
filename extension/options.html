@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Save to Omniverse</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; background: #262624; color: #ece9e1; }
+      input, button { font: inherit; padding: 0.6rem 0.9rem; border-radius: 10px; border: 1px solid #55534d; }
+      input { width: 100%; box-sizing: border-box; background: #1f1f1d; color: inherit; margin: 0.4rem 0 0.8rem; }
+      button { background: #e8853a; border-color: #e8853a; color: #1b1b1a; font-weight: 600; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>Save to Omniverse</h1>
+    <form id="form">
+      <label for="app">Address of your Omniverse app</label>
+      <input id="app" placeholder="https://your-app.vercel.app" required />
+      <button>Connect</button>
+    </form>
+    <p id="note" role="status"></p>
+    <p>Sign in to the app in this browser once. After that, click the toolbar button on any page, or press Alt+Shift+S.</p>
+    <script src="options.js"></script>
+  </body>
+</html>
