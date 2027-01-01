@@ -1,26 +1,29 @@
 'use client';
 import Link from 'next/link';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { getDoc, getMarks, newId, putMarks, removeMarks, savePosition } from '@/lib/store';
-import { buildText, segmentsOf, selectionRanges } from '@/lib/text';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { getDoc, getMarks, newId, patchDoc, putMarks, removeMarks, savePosition } from '@/lib/store';
+import { contextOf } from '@/lib/anchor';
+import { readAgain, storeImages } from '@/lib/capture';
+import { buildText, selectionRanges, wordRanges } from '@/lib/text';
 import {
   COLORS,
   TAG_ORDER,
   swatchVar,
   tagOf,
-  type Block,
   type Doc,
   type Mark,
   type MarkColor,
   type MarkStyle,
   type Settings,
   type TextRange,
-  type ThemeName,
 } from '@/lib/types';
 import { useSettings } from '@/lib/useSettings';
 import { ArrowLeft, ArrowRight, Back, Bolt, Close, Copy, Flag, Headphones, Note, Panel, Pencil, Trash } from './icons';
+import Appearance from './Appearance';
 import { FlagButton, StyleSwitch, Swatches } from './MarkBar';
 import Listen from './Listen';
+import { BlockView } from './Rich';
+import ReaderNew from './ReaderNew';
 import Rsvp from './Rsvp';
 
 const NO_MARKS: Mark[] = [];
@@ -40,68 +43,6 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   }
   return null;
 }
-
-export function segClass(marks: Mark[], selectedId: string | null, sentence: boolean, word: boolean): string {
-  const cls: string[] = [];
-  if (marks.length) {
-    cls.push('mk');
-    const sorted = [...marks].sort((a, b) => a.createdAt - b.createdAt);
-    const hl = sorted.filter((m) => m.style === 'highlight').pop();
-    const ul = sorted.filter((m) => m.style === 'underline').pop();
-    if (hl) cls.push('hl-' + hl.color);
-    if (ul) cls.push('ul', 'ul-' + ul.color);
-    if (marks.some((m) => m.flag)) cls.push('flagged');
-    if (selectedId && marks.some((m) => m.id === selectedId)) cls.push('sel');
-  }
-  if (sentence) cls.push('tts-sent');
-  if (word) cls.push('tts-word');
-  return cls.join(' ');
-}
-
-const BlockView = memo(function BlockView({
-  block,
-  index,
-  marks,
-  sentence,
-  word,
-  selectedId,
-  onMarkTap,
-}: {
-  block: Block;
-  index: number;
-  marks: Mark[];
-  sentence: TextRange | null;
-  word: TextRange | null;
-  selectedId: string | null;
-  onMarkTap: (id: string) => void;
-}) {
-  const segs = segmentsOf(block.text.length, marks, sentence, word);
-  const Tag = block.type === 'h' ? 'h2' : 'p';
-  return (
-    <Tag className={'blk ' + block.type} data-b={index}>
-      {segs.map((s) => {
-        const cls = segClass(s.marks, selectedId, s.sentence, s.word);
-        const top = s.marks.length ? [...s.marks].sort((a, b) => b.createdAt - a.createdAt)[0] : null;
-        return (
-          <span
-            key={s.start}
-            className={cls || undefined}
-            onClick={
-              top
-                ? () => {
-                    const sel = window.getSelection();
-                    if (!sel || sel.isCollapsed) onMarkTap(top.id);
-                  }
-                : undefined
-            }
-          >
-            {block.text.slice(s.start, s.end)}
-          </span>
-        );
-      })}
-    </Tag>
-  );
-});
 
 function Notebook({
   marks,
@@ -145,6 +86,7 @@ function Notebook({
             <button className="nb-item" key={m.id} onClick={() => onOpen(m)}>
               <span style={{ flex: 1 }}>
                 {m.text}
+                {m.block < 0 && <span className="nb-note">No longer in the article</span>}
                 {m.note && <span className="nb-note">{m.note}</span>}
               </span>
               {m.flag && <span className="nb-flag" role="img" aria-label="Flagged to reference later" />}
@@ -240,70 +182,19 @@ function MarkPopup({
   );
 }
 
-const THEMES: { name: ThemeName; label: string; bg: string; fg: string }[] = [
-  { name: 'charcoal', label: 'Charcoal', bg: '#262624', fg: '#ece9e1' },
-  { name: 'gold', label: 'Gold', bg: '#1c1b19', fg: '#ddbf73' },
-  { name: 'light', label: 'Light', bg: '#faf9f5', fg: '#1f1e1c' },
-  { name: 'sepia', label: 'Sepia', bg: '#f3ead7', fg: '#3a2f22' },
-];
+type Update = (p: Partial<Settings>) => void;
 
-function Appearance({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
-  return (
-    <div className="sheet" role="dialog" aria-label="Appearance">
-      <span className="label">Theme</span>
-      <div className="row" style={{ justifyContent: 'flex-start' }}>
-        {THEMES.map((t) => (
-          <button
-            key={t.name}
-            className="theme-btn"
-            aria-pressed={settings.theme === t.name}
-            style={{ background: t.bg, color: t.fg }}
-            onClick={() => update({ theme: t.name })}
-          >
-            {t.label}
-          </button>
-        ))}
-        <button
-          className="theme-btn"
-          aria-pressed={settings.theme === 'custom'}
-          style={{ background: settings.customBg, color: settings.customFg }}
-          onClick={() => update({ theme: 'custom' })}
-        >
-          Custom
-        </button>
-      </div>
-      {settings.theme === 'custom' && (
-        <div className="row">
-          <label htmlFor="cbg">Background</label>
-          <input id="cbg" type="color" value={settings.customBg} onChange={(e) => update({ customBg: e.target.value })} />
-          <label htmlFor="cfg">Text</label>
-          <input id="cfg" type="color" value={settings.customFg} onChange={(e) => update({ customFg: e.target.value })} />
-        </div>
-      )}
-      <div className="row">
-        <label htmlFor="acc">Accent and RSVP focus colour</label>
-        <input id="acc" type="color" value={settings.accent} onChange={(e) => update({ accent: e.target.value })} />
-      </div>
-      <div className="slider">
-        <label htmlFor="fs" className="top">
-          <span>Text size</span>
-          <b>{settings.fontSize}px</b>
-        </label>
-        <input
-          id="fs"
-          type="range"
-          min={15}
-          max={28}
-          value={settings.fontSize}
-          onChange={(e) => update({ fontSize: Number(e.target.value) })}
-        />
-      </div>
-    </div>
-  );
+// Changing version starts the reader afresh, which returns to the saved place.
+export default function Reader({ id }: { id: string }) {
+  const [settings, update, ready] = useSettings();
+  if (!ready) return <main className="library" aria-busy="true" />;
+  return <ReaderCore key={settings.ui + id} id={id} settings={settings} update={update} />;
 }
 
-export default function Reader({ id }: { id: string }) {
-  const [settings, update] = useSettings();
+// Everything the reader does, shared by both versions. Only the drawing differs.
+function ReaderCore({ id, settings, update }: { id: string; settings: Settings; update: Update }) {
+  const v2 = settings.ui === 'v2';
+  const [more, setMore] = useState(false); // version 2: the full pop-up for a mark
   const [doc, setDoc] = useState<Doc | null | undefined>(undefined);
   const [marks, setMarksState] = useState<Mark[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -351,7 +242,7 @@ export default function Reader({ id }: { id: string }) {
 
   const say = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(''), 1800);
+    window.setTimeout(() => setToast(''), Math.max(1800, msg.length * 60));
   }, []);
 
   // Every local edit bumps this, so a reload started before the edit is redone after it.
@@ -374,7 +265,12 @@ export default function Reader({ id }: { id: string }) {
     };
     const onChanged = (e: Event) => {
       const docs = (e as CustomEvent<{ docs: string[] }>).detail?.docs ?? [];
-      if (docs.includes(id)) reload();
+      if (!docs.includes(id)) return;
+      reload();
+      // The text or its pictures may have changed too. Reading further elsewhere does not redraw it.
+      getDoc(id).then((d) => {
+        if (d) setDoc((cur) => (cur && cur.contentAt === d.contentAt && cur.bytes === d.bytes ? cur : d));
+      });
     };
     window.addEventListener('omniverse:changed', onChanged);
     return () => window.removeEventListener('omniverse:changed', onChanged);
@@ -382,7 +278,7 @@ export default function Reader({ id }: { id: string }) {
 
   const addMarks = useCallback(
     (ranges: TextRange[], color: MarkColor, style: MarkStyle, flag = false) => {
-      if (!doc || ranges.length === 0) return;
+      if (!doc || ranges.length === 0) return null;
       const now = Date.now();
       const made: Mark[] = ranges.map((r, k) => ({
         id: newId(),
@@ -394,10 +290,12 @@ export default function Reader({ id }: { id: string }) {
         style,
         flag,
         text: doc.blocks[r.block].text.slice(r.start, r.end),
+        ...contextOf(doc.blocks, r.block, r.start, r.end),
         createdAt: now + k,
       }));
       setLocal([...marksRef.current, ...made]);
       putMarks(id, made);
+      return made[0].id;
     },
     [doc, id, setLocal],
   );
@@ -465,8 +363,8 @@ export default function Reader({ id }: { id: string }) {
   // Grow or shrink a mark by one word at either end.
   const resizeSelected = (edge: 'start' | 'end', dir: -1 | 1) => {
     const m = marksRef.current.find((x) => x.id === selectedId);
-    if (!m || !doc) return;
-    const toks = model.tokens.filter((t) => t.block === m.block);
+    if (!m || !doc || m.block < 0) return;
+    const toks = wordRanges(doc.blocks[m.block].text);
     let { start, end } = m;
     if (edge === 'start') {
       const t = dir < 0 ? [...toks].reverse().find((x) => x.start < start) : toks.find((x) => x.start > start && x.start < end);
@@ -476,7 +374,7 @@ export default function Reader({ id }: { id: string }) {
       if (t) end = t.end;
     }
     if (start === m.start && end === m.end) return;
-    patchMark(m.id, { start, end, text: doc.blocks[m.block].text.slice(start, end) });
+    patchMark(m.id, { start, end, text: doc.blocks[m.block].text.slice(start, end), ...contextOf(doc.blocks, m.block, start, end) });
   };
 
   const noteSelected = () => {
@@ -484,6 +382,15 @@ export default function Reader({ id }: { id: string }) {
     if (!m) return;
     const note = window.prompt('Note for this mark', m.note ?? '');
     if (note !== null) patchMark(m.id, { note: note.trim() || undefined });
+  };
+
+  // Version 2: writing a note on selected text marks it first.
+  const beginNote = (): string | null => {
+    if (!pendingRef.current.length) return selectedId;
+    const s = settingsRef.current;
+    const made = addMarks(pendingRef.current, s.armedColor, s.armedStyle);
+    clearSelection();
+    return made;
   };
 
   const copyText = async () => {
@@ -602,6 +509,7 @@ export default function Reader({ id }: { id: string }) {
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) removeSelected();
       else if (e.key === 'Escape') {
         setSelectedId(null);
+        setMore(false);
         setShowLook(false);
       }
     };
@@ -609,9 +517,9 @@ export default function Reader({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [rsvp, pickColor, pickStyle, toggleFlag, removeSelected, selectedId]);
 
-  const scrollToBlock = useCallback((block: number, smooth = true) => {
-    const el = articleRef.current?.querySelector(`[data-b="${block}"]`);
-    el?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+  const scrollToBlock = useCallback((block: number, smooth = true, place: ScrollLogicalPosition = 'center') => {
+    const el = articleRef.current?.querySelector(`[data-blk="${block}"]`);
+    el?.scrollIntoView({ block: place, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
   // Restore the reading position once the article is on screen.
@@ -628,7 +536,12 @@ export default function Reader({ id }: { id: string }) {
       return;
     }
     const t = model.tokens[Math.min(doc.pos, model.tokens.length - 1)];
-    if (t && t.block > 0) scrollToBlock(t.block, false);
+    if (t && t.block > 0) scrollToBlock(t.block, false, 'start');
+    // Started from the home screen with Listen or Speed.
+    const mode = window.location.hash;
+    if (mode === '#listen') setListening(true);
+    if (mode === '#speed') setRsvp(true);
+    if (mode) window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [doc, model, scrollToBlock]);
 
   // Remember how far the reader has scrolled.
@@ -641,10 +554,12 @@ export default function Reader({ id }: { id: string }) {
       timer = window.setTimeout(() => {
         if (listening || rsvp) return;
         const top = el.getBoundingClientRect().top + 90;
-        const blocks = Array.from(el.querySelectorAll<HTMLElement>('[data-b]'));
+        const blocks = Array.from(el.querySelectorAll<HTMLElement>('[data-blk]'));
         const first = blocks.find((b) => b.getBoundingClientRect().bottom > top);
         if (!first) return;
-        const tok = model.tokens.find((t) => t.block === Number(first.dataset.b));
+        // Pictures and code hold no words to count, so take the next words after them.
+        const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+        const tok = atEnd ? model.tokens[model.tokens.length - 1] : model.tokens.find((t) => t.block >= Number(first.dataset.blk));
         if (tok) {
           setPos(tok.i);
           savePosition(id, tok.i);
@@ -676,6 +591,11 @@ export default function Reader({ id }: { id: string }) {
 
   // Keep the pop-up next to the tapped mark, below it when there is room and above it otherwise.
   const placePopup = useCallback(() => {
+    if (marksRef.current.find((m) => m.id === selectedId)?.block === -1) {
+      const width = Math.min(376, window.innerWidth - 16);
+      setPopPos({ top: 80, left: Math.max(8, (window.innerWidth - width) / 2), width });
+      return;
+    }
     const els = selectedId ? articleRef.current?.querySelectorAll('.mk.sel') : null;
     if (!els || els.length === 0) {
       setPopPos(null);
@@ -720,7 +640,39 @@ export default function Reader({ id }: { id: string }) {
     if (ttsSent) savePosition(id, ttsSent.first);
   }, [ttsSent, id]);
 
-  const onMarkTap = useCallback((markId: string) => setSelectedId((cur) => (cur === markId ? null : markId)), []);
+  // Follow a link to a footnote or section inside the article.
+  const jumpTo = useCallback(
+    (anchor: string) => {
+      let name = anchor;
+      try {
+        name = decodeURIComponent(anchor);
+      } catch {
+        // not encoded: use as it is
+      }
+      const block = doc?.blocks.findIndex((b) => b.ids?.includes(name)) ?? -1;
+      if (block >= 0) scrollToBlock(block);
+      else say('That part was not saved');
+    },
+    [doc, scrollToBlock, say],
+  );
+
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async (stored: boolean) => {
+    setRefreshing(true);
+    try {
+      const got = await readAgain(id, stored);
+      void storeImages(id);
+      say(got.issues.length ? 'Read again, but something may still be missing' : 'Article updated');
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'That did not work');
+    }
+    setRefreshing(false);
+  };
+
+  const onMarkTap = useCallback((markId: string) => {
+    setMore(false);
+    setSelectedId((cur) => (cur === markId ? null : markId));
+  }, []);
 
   // "Mark this sentence" from the listening panel or RSVP. Uses selected words if there are any.
   const markSentence = useCallback(
@@ -759,7 +711,151 @@ export default function Reader({ id }: { id: string }) {
   const shownColor = selected ? selected.color : settings.armedColor;
   const shownStyle = selected ? selected.style : settings.armedStyle;
   const showNotebook = isPhone ? phoneNotebook && !listening : settings.notebook;
-  const pct = model.tokens.length ? Math.round((pos / model.tokens.length) * 100) : 0;
+  const pct = model.tokens.length ? Math.round(((pos + 1) / model.tokens.length) * 100) : 0;
+
+  const issues = !!doc.issues?.length && (
+              <aside className="issues" aria-label="This save may be incomplete">
+                <strong>This save may be incomplete</strong>
+                <ul>
+                  {doc.issues.map((x) => (
+                    <li key={x.code}>{x.message}</li>
+                  ))}
+                </ul>
+                <p>Open the original and save it with the browser extension to capture the page as you see it.</p>
+                <div className="add-row">
+                  <a className="btn sm" href={doc.url} target="_blank" rel="noopener noreferrer">
+                    Open original
+                  </a>
+                  <button className="btn sm" disabled={refreshing} onClick={() => void refresh(false)}>
+                    {refreshing ? 'Trying' : 'Try again'}
+                  </button>
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setDoc({ ...doc, issues: [] });
+                      void patchDoc(id, () => ({ issues: [] }));
+                    }}
+                  >
+                    It looks fine
+                  </button>
+                </div>
+              </aside>
+            );
+
+  const overlays = (
+    <>
+      {selected && popPos && (!v2 || more) && (
+        <MarkPopup
+          mark={selected}
+          pos={popPos}
+          onColor={pickColor}
+          onStyle={pickStyle}
+          onResize={resizeSelected}
+          onFlag={toggleFlag}
+          onNote={noteSelected}
+          onCopy={copyText}
+          onDelete={removeSelected}
+          onClose={() => setSelectedId(null)}
+        />
+      )}
+
+      {listening && (
+        <Listen
+          compact={v2}
+          doc={doc}
+          model={model}
+          startIdx={pos}
+          settings={settings}
+          update={update}
+          onIdx={onTtsIdx}
+          onMark={markSentence}
+          onClose={(i) => {
+            setListening(false);
+            setTtsIdx(null);
+            moveTo(i);
+          }}
+        />
+      )}
+
+      {rsvp && (
+        <Rsvp
+          quiet={v2}
+          doc={doc}
+          model={model}
+          marks={marks}
+          startIdx={pos}
+          settings={settings}
+          update={update}
+          onMark={markSentence}
+          onClose={(i) => {
+            setRsvp(false);
+            moveTo(i);
+            const t = model.tokens[i];
+            if (t) window.setTimeout(() => scrollToBlock(t.block, false), 50);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            left: '50%',
+            top: 72,
+            transform: 'translateX(-50%)',
+            zIndex: 60,
+            background: 'var(--panel)',
+            border: '1px solid var(--line2)',
+            borderRadius: 10,
+            padding: '10px 14px',
+            fontSize: 14,
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </>
+  );
+
+  if (v2) {
+    return (
+      <ReaderNew
+        doc={doc}
+        marks={marks}
+        marksByBlock={marksByBlock}
+        settings={settings}
+        update={update}
+        articleRef={articleRef}
+        selected={selected}
+        hasPending={hasPending}
+        listening={listening}
+        pos={pos}
+        total={model.tokens.length}
+        sentence={ttsSent}
+        word={ttsTok}
+        refreshing={refreshing}
+        onSelect={setSelectedId}
+        onMarkTap={onMarkTap}
+        onJump={jumpTo}
+        onColor={pickColor}
+        onBeginNote={beginNote}
+        onNote={(markId, note) => patchMark(markId, { note: note.trim() || undefined })}
+        onMore={() => setMore(true)}
+        more={more}
+        onListen={() => setListening(true)}
+        onSpeed={() => {
+          setListening(false);
+          setRsvp(true);
+        }}
+        onExport={exportMarks}
+        onRefresh={refresh}
+        issues={issues}
+      >
+        {overlays}
+      </ReaderNew>
+    );
+  }
 
   return (
     <div className={'reader' + (settings.penMode ? ' pen-on' : '') + (listening ? ' is-listening' : '')}>
@@ -841,15 +937,16 @@ export default function Reader({ id }: { id: string }) {
           }}
         >
           <div className="article-inner serif" data-scope="article">
-            <p className="label" style={{ fontFamily: 'Inter, system-ui, sans-serif', margin: 0 }}>
+            <p className="label" style={{ fontFamily: "'Inter Variable', system-ui, sans-serif", margin: 0 }}>
               {[doc.site, `${Math.max(1, Math.round(doc.words / 230))} min`].filter(Boolean).join(' · ')}
             </p>
             <h1>{doc.title}</h1>
             {doc.byline && (
-              <p className="muted" style={{ fontFamily: 'Inter, system-ui, sans-serif', fontSize: 14, marginTop: 0 }}>
+              <p className="muted" style={{ fontFamily: "'Inter Variable', system-ui, sans-serif", fontSize: 14, marginTop: 0 }}>
                 {doc.byline}
               </p>
             )}
+            {issues}
             {doc.blocks.map((b, i) => (
               <BlockView
                 key={i}
@@ -859,9 +956,24 @@ export default function Reader({ id }: { id: string }) {
                 sentence={ttsSent && ttsSent.block === i ? ttsSent : null}
                 word={ttsTok && ttsTok.block === i ? ttsTok : null}
                 selectedId={selectedId}
+                asset={b.src ? doc.assets?.[b.src] : undefined}
                 onMarkTap={onMarkTap}
+                onJump={jumpTo}
               />
             ))}
+            {doc.url && (
+              <footer className="article-end">
+                <a className="btn" href={doc.url} target="_blank" rel="noopener noreferrer">
+                  Open original
+                </a>
+                <button className="btn" disabled={refreshing} onClick={() => void refresh(false)}>
+                  {refreshing ? 'Reading' : 'Fetch again'}
+                </button>
+                <button className="btn" disabled={refreshing} onClick={() => void refresh(true)} title="Uses the copy kept when you saved it">
+                  Rebuild from saved copy
+                </button>
+              </footer>
+            )}
           </div>
         </main>
 
@@ -878,75 +990,7 @@ export default function Reader({ id }: { id: string }) {
         )}
       </div>
 
-      {selected && popPos && (
-        <MarkPopup
-          mark={selected}
-          pos={popPos}
-          onColor={pickColor}
-          onStyle={pickStyle}
-          onResize={resizeSelected}
-          onFlag={toggleFlag}
-          onNote={noteSelected}
-          onCopy={copyText}
-          onDelete={removeSelected}
-          onClose={() => setSelectedId(null)}
-        />
-      )}
-
-      {listening && (
-        <Listen
-          doc={doc}
-          model={model}
-          startIdx={pos}
-          settings={settings}
-          update={update}
-          onIdx={onTtsIdx}
-          onMark={markSentence}
-          onClose={(i) => {
-            setListening(false);
-            setTtsIdx(null);
-            moveTo(i);
-          }}
-        />
-      )}
-
-      {rsvp && (
-        <Rsvp
-          doc={doc}
-          model={model}
-          marks={marks}
-          startIdx={pos}
-          settings={settings}
-          update={update}
-          onMark={markSentence}
-          onClose={(i) => {
-            setRsvp(false);
-            moveTo(i);
-            const t = model.tokens[i];
-            if (t) window.setTimeout(() => scrollToBlock(t.block, false), 50);
-          }}
-        />
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          style={{
-            position: 'fixed',
-            left: '50%',
-            top: 72,
-            transform: 'translateX(-50%)',
-            zIndex: 60,
-            background: 'var(--panel)',
-            border: '1px solid var(--line2)',
-            borderRadius: 10,
-            padding: '10px 14px',
-            fontSize: 14,
-          }}
-        >
-          {toast}
-        </div>
-      )}
+      {overlays}
     </div>
   );
 }

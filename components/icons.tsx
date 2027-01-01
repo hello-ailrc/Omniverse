@@ -41,3 +41,6 @@ export const ArrowLeft = () => <Svg size={18}><path d="M19 12H5M11 6l-6 6 6 6" /
 export const ArrowRight = () => <Svg size={18}><path d="M5 12h14M13 6l6 6-6 6" /></Svg>;
 export const Speaker = () => <Svg size={18}><path d="M4 10v4h4l5 4V6L8 10H4z" /><path d="M17 9a4 4 0 010 6" /></Svg>;
 export const Cloud = () => <Svg size={18}><path d="M7 18h10a4 4 0 00.6-7.96A6 6 0 006.1 9.1 4.5 4.5 0 007 18z" /></Svg>;
+export const Search = () => <Svg><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></Svg>;
+export const Archive = () => <Svg><path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4" /></Svg>;
+export const More = () => <Svg fill><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></Svg>;

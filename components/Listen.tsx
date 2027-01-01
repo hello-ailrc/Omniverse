@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { pivotIndex, segmentsOf, type TextModel } from '@/lib/text';
+import { pivotIndex, segmentsOf, skippedBefore, type TextModel } from '@/lib/text';
 import type { Doc, MarkColor, Settings, TextRange } from '@/lib/types';
 import { SPOKEN_WPM, useSpeech } from '@/lib/useSpeech';
-import { ChevronDown, Close, NextSentence, Pause, Play, PrevSentence } from './icons';
+import { ChevronDown, Close, More, NextSentence, Pause, Play, PrevSentence } from './icons';
 import { StyleSwitch, Swatches } from './MarkBar';
 
 export default function Listen({
@@ -15,6 +15,7 @@ export default function Listen({
   onIdx,
   onMark,
   onClose,
+  compact = false,
 }: {
   doc: Doc;
   model: TextModel;
@@ -24,7 +25,9 @@ export default function Listen({
   onIdx: (i: number | null) => void;
   onMark: (range: TextRange, color: MarkColor) => void;
   onClose: (i: number) => void;
+  compact?: boolean; // version 2 starts as a small bar that opens into the full panel
 }) {
+  const [small, setSmall] = useState(compact);
   const { tokens, sentences } = model;
   const [idx, setIdx] = useState(Math.min(startIdx, Math.max(0, tokens.length - 1)));
   const [view, setView] = useState<'sentence' | 'rsvp'>('sentence');
@@ -103,6 +106,7 @@ export default function Listen({
   }
   if (!tok || !sent) return null;
 
+  const skipped = skippedBefore(doc.blocks, sent.block);
   const textOf = (s: { block: number; start: number; end: number } | undefined) =>
     s ? doc.blocks[s.block].text.slice(s.start, s.end) : '';
   const prev = sentences[sent.i - 1];
@@ -112,10 +116,33 @@ export default function Listen({
   const p = pivotIndex(tok.word);
   const blockText = doc.blocks[sent.block].text;
 
+  if (small) {
+    return (
+      <section className="dock" aria-label="Listening">
+        <button className="icon-btn" aria-label="Previous sentence" onClick={prevSentence}>
+          <PrevSentence />
+        </button>
+        <button className="icon-btn dock-play" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (playing ? stop() : speakFrom(idx))}>
+          {playing ? <Pause /> : <Play />}
+        </button>
+        <button className="icon-btn" aria-label="Next sentence" onClick={nextSentence}>
+          <NextSentence />
+        </button>
+        <span className="dock-text">{minsLeft} min</span>
+        <button className="icon-btn" aria-label="Speed, voice and more" onClick={() => setSmall(false)}>
+          <More />
+        </button>
+        <button className="icon-btn" aria-label="Stop listening" onClick={() => onClose(idx)}>
+          <Close />
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="now" aria-label="Now reading">
       <div className="now-head">
-        <span className="label">Now reading</span>
+        <span className="label">Now reading{skipped && ` · after ${skipped}`}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div className="seg">
             <button aria-pressed={view === 'sentence'} onClick={() => setView('sentence')}>
@@ -127,9 +154,9 @@ export default function Listen({
           </div>
           <button
             className="icon-btn"
-            aria-label={showText ? 'Hide the words being read' : 'Show the words being read'}
+            aria-label={compact ? 'Make smaller' : showText ? 'Hide the words being read' : 'Show the words being read'}
             aria-pressed={!showText}
-            onClick={() => setShowText((v) => !v)}
+            onClick={() => (compact ? setSmall(true) : setShowText((v) => !v))}
           >
             <ChevronDown />
           </button>

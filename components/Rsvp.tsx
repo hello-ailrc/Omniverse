@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { pivotIndex, wordDelay, type TextModel } from '@/lib/text';
+import { pivotIndex, skippedBefore, wordDelay, type TextModel } from '@/lib/text';
 import type { Doc, Mark, MarkColor, Settings, TextRange } from '@/lib/types';
 import { SPOKEN_WPM, useSpeech } from '@/lib/useSpeech';
 import { Close, Forward, NextSentence, Pause, Play, PrevSentence, Rewind, Speaker } from './icons';
 import { StyleSwitch, Swatches } from './MarkBar';
-import { segClass } from './Reader';
+import { segClass } from './Rich';
 
 export default function Rsvp({
   doc,
@@ -16,6 +16,7 @@ export default function Rsvp({
   update,
   onMark,
   onClose,
+  quiet = false,
 }: {
   doc: Doc;
   model: TextModel;
@@ -25,6 +26,7 @@ export default function Rsvp({
   update: (p: Partial<Settings>) => void;
   onMark: (range: TextRange, color: MarkColor) => void;
   onClose: (i: number) => void;
+  quiet?: boolean; // version 2 hides everything but the word while it runs
 }) {
   const { tokens, sentences } = model;
   const last = Math.max(0, tokens.length - 1);
@@ -143,11 +145,12 @@ export default function Rsvp({
   const left = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} left`;
 
   const blockText = doc.blocks[tok.block].text;
+  const skipped = skippedBefore(doc.blocks, tok.block);
   const blockTokens = tokens.filter((t) => t.block === tok.block);
   const blockMarks = marks.filter((m) => m.block === tok.block);
 
   return (
-    <div className="rsvp" role="dialog" aria-label="RSVP">
+    <div className={'rsvp' + (quiet ? ' quiet' : '') + (playing ? ' playing' : '')} role="dialog" aria-label="RSVP">
       <header className="topbar">
         <div className="group" style={{ flex: 1 }}>
           <button className="icon-btn" aria-label="Close RSVP and return to the article" onClick={() => onClose(idx)}>
@@ -215,6 +218,7 @@ export default function Rsvp({
       </div>
 
       <button className="stage" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
+        {skipped && <span className="skip-note">After {skipped} in the article</span>}
         <span className="tick" aria-hidden="true" />
         {playing && count > 0 ? (
           <span className="word" style={{ gridTemplateColumns: '1fr' }}>

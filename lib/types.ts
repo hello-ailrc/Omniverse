@@ -1,4 +1,37 @@
-export type Block = { type: 'h' | 'p' | 'li' | 'quote'; text: string };
+// Formatting over part of a block's text. "math" holds TeX source in the text itself.
+export type Span = {
+  s: number;
+  e: number;
+  t: 'b' | 'i' | 's' | 'code' | 'sup' | 'sub' | 'a' | 'math';
+  href?: string;
+};
+
+// An article is a flat list of blocks. Every block has plain text, and marks, RSVP and
+// listening all work on that text, so formatting never disturbs them.
+//   img:   text is the caption        code: text is the code, line breaks kept
+//   table: rows are split by \n and cells by \t
+//   math:  text is TeX                embed: text is the label of the link in href
+export type Block = {
+  type: 'h' | 'p' | 'li' | 'quote' | 'code' | 'img' | 'table' | 'math' | 'embed' | 'hr';
+  text: string;
+  spans?: Span[];
+  ids?: string[]; // anchors that links inside the article can jump to
+  level?: number; // heading level
+  depth?: number; // list nesting, 0 is outermost
+  n?: number; // number of an ordered list item
+  cont?: boolean; // a further paragraph of the list item above
+  lang?: string; // code language
+  src?: string;
+  alt?: string;
+  head?: boolean; // the table's first row is a header
+  href?: string;
+};
+
+// Something about a save that may be missing or wrong, shown to the reader.
+export type Issue = { code: string; message: string };
+
+// A copy of one of the article's images in private storage.
+export type Asset = { path: string; w: number; h: number; bytes: number };
 
 export type DocMeta = {
   id: string;
@@ -10,9 +43,17 @@ export type DocMeta = {
   words: number;
   pos: number; // index of the word the reader has reached
   updatedAt?: number; // when this device last changed it, for sync
+  excerpt?: string;
+  image?: string;
+  lang?: string;
+  published?: string;
+  issues?: Issue[];
+  bytes?: number; // storage used by the page copy and images
+  contentAt?: number; // when the text was last extracted
+  archivedAt?: number; // when it was put away; 0 or missing means still to read
 };
 
-export type Doc = DocMeta & { blocks: Block[] };
+export type Doc = DocMeta & { blocks: Block[]; assets?: Record<string, Asset> };
 
 export type MarkColor = 'neutral' | 'green' | 'red' | 'teal' | 'purple';
 export type MarkStyle = 'underline' | 'highlight';
@@ -20,7 +61,7 @@ export type MarkStyle = 'underline' | 'highlight';
 export type Mark = {
   id: string;
   docId: string;
-  block: number;
+  block: number; // -1 when the marked text is no longer in the article
   start: number;
   end: number;
   color: MarkColor;
@@ -28,6 +69,8 @@ export type Mark = {
   flag: boolean;
   note?: string;
   text: string;
+  before?: string; // text just before and after, to find the place again if the article is re-read
+  after?: string;
   createdAt: number;
   updatedAt?: number; // when it was last changed, for sync
 };
@@ -71,7 +114,11 @@ export function swatchVar(color: MarkColor, style: MarkStyle): string {
 
 export type ThemeName = 'charcoal' | 'gold' | 'light' | 'sepia' | 'custom';
 
+// Which interface to show. Both work on the same library.
+export type UiVersion = 'v1' | 'v2';
+
 export type Settings = {
+  ui: UiVersion;
   theme: ThemeName;
   customBg: string;
   customFg: string;
@@ -90,6 +137,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  ui: 'v2',
   theme: 'charcoal',
   customBg: '#1c1b19',
   customFg: '#ddbf73',

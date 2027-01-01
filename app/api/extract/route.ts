@@ -1,93 +1,79 @@
 import { NextResponse } from 'next/server';
-import { parseHTML } from 'linkedom';
-import { Readability } from '@mozilla/readability';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { extractArticle } from '@/lib/extract';
+import { ruleFor } from '@/lib/extract/sites';
+import { BUCKET, validId, whoIs } from '@/lib/server/auth';
+import { FetchProblem, checkUrl, decodeHtml, safeFetch } from '@/lib/server/safeFetch';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
-type Block = { type: 'h' | 'p' | 'li' | 'quote'; text: string };
+const MAX_HTML = 25_000_000;
+const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
 
-function isPrivateHost(host: string): boolean {
-  const h = host.toLowerCase();
-  return (
-    h === 'localhost' ||
-    h.endsWith('.local') ||
-    h.endsWith('.internal') ||
-    /^127\./.test(h) ||
-    /^10\./.test(h) ||
-    /^192\.168\./.test(h) ||
-    /^169\.254\./.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
-    h === '0.0.0.0' ||
-    h.includes(':')
-  );
-}
-
-const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
-
-function htmlToBlocks(html: string): Block[] {
-  const { document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`);
-  const blocks: Block[] = [];
-  const nodes = document.querySelectorAll('h1,h2,h3,h4,h5,p,li,blockquote,pre');
-  nodes.forEach((el: Element) => {
-    const tag = el.tagName.toLowerCase();
-    // A paragraph inside a list item or quote is reported by its parent.
-    if (tag === 'p' && el.closest('li,blockquote')) return;
-    if (tag === 'li' && el.querySelector('li')) return;
-    const text = clean(el.textContent ?? '');
-    if (!text) return;
-    const type: Block['type'] = tag.startsWith('h') ? 'h' : tag === 'li' ? 'li' : tag === 'blockquote' ? 'quote' : 'p';
-    blocks.push({ type, text });
-  });
-  return blocks;
-}
-
+// Reads an article from one of three places: its address, a page sent by the extension,
+// or the copy kept when it was first saved. The page is stored so it can be read again later.
 export async function POST(req: Request) {
-  let url: URL;
-  try {
-    const body = await req.json();
-    url = new URL(String(body.url));
-  } catch {
-    return NextResponse.json({ error: 'That does not look like a web address.' }, { status: 400 });
-  }
-  if (!/^https?:$/.test(url.protocol) || isPrivateHost(url.hostname)) {
-    return NextResponse.json({ error: 'That address cannot be saved.' }, { status: 400 });
-  }
+  const who = await whoIs(req);
+  if (who instanceof NextResponse) return who;
 
-  let html: string;
+  let body: { id?: unknown; url?: unknown; html?: unknown; stored?: unknown };
   try {
-    const res = await fetch(url, {
-      headers: {
-        'user-agent': 'Mozilla/5.0 (compatible; PersonalReader/0.1)',
-        accept: 'text/html,application/xhtml+xml',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) {
-      return NextResponse.json({ error: `The site answered with an error (${res.status}).` }, { status: 502 });
-    }
-    html = await res.text();
+    // Captured pages arrive compressed, because hosting limits the size of a request.
+    const zipped = req.headers.get('content-type') === 'application/gzip';
+    const raw = Buffer.from(await req.arrayBuffer());
+    body = JSON.parse((zipped ? gunzipSync(raw, { maxOutputLength: MAX_HTML * 2 }) : raw).toString('utf8'));
   } catch {
-    return NextResponse.json({ error: 'The page could not be reached.' }, { status: 502 });
+    return fail('The page could not be received. It may be too large.', 400);
   }
+  if (!validId(body.id)) return fail('That request is not valid.', 400);
+  const path = who.uid ? `${who.uid}/${body.id}/page.html.gz` : null;
 
   try {
-    const { document } = parseHTML(html);
-    const article = new Readability(document as unknown as Document).parse();
-    const blocks = article?.content ? htmlToBlocks(article.content) : [];
-    if (blocks.length === 0) {
-      return NextResponse.json(
-        { error: 'No readable article was found on that page. Try pasting the text instead.' },
-        { status: 422 },
-      );
+    let url = checkUrl(String(body.url));
+    let html: string;
+    let keep = true;
+    if (typeof body.html === 'string') {
+      html = body.html;
+    } else if (body.stored) {
+      const got = path ? await who.client!.storage.from(BUCKET).download(path) : null;
+      if (!got?.data) return fail('There is no stored copy of this page.', 404);
+      html = gunzipSync(Buffer.from(await got.data.arrayBuffer()), { maxOutputLength: MAX_HTML }).toString('utf8');
+      keep = false;
+    } else {
+      const rule = ruleFor(url);
+      const page = await safeFetch((rule?.fetchUrl?.(url) ?? url).href, {
+        accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+        maxBytes: MAX_HTML,
+        timeout: 20_000,
+      });
+      if (/application\/pdf/.test(page.type)) return fail('PDFs cannot be saved yet.', 415);
+      if (page.type && !/html|xml|text\/plain/.test(page.type)) return fail('That link is not a web page.', 415);
+      html = decodeHtml(page.body, page.type);
+      url = new URL(page.url);
     }
-    return NextResponse.json({
-      title: clean(article?.title ?? '') || url.hostname,
-      byline: clean(article?.byline ?? '') || undefined,
-      site: clean(article?.siteName ?? '') || url.hostname.replace(/^www\./, ''),
-      blocks,
-    });
-  } catch {
-    return NextResponse.json({ error: 'The page could not be read.' }, { status: 500 });
+
+    const article = extractArticle(html, url.href);
+    if (!article.blocks.length) {
+      const why = article.issues[0]?.message ?? 'No readable article was found on that page.';
+      return fail(`${why} Open it in your browser and save it with the extension, or paste the text.`, 422);
+    }
+
+    let pageBytes: number | undefined;
+    if (keep && path) {
+      // Scripts are dropped from the stored copy, apart from the ones that hold text.
+      const slim =
+        html.replace(/<script\b(?![^>]*(?:ld\+json|math\/tex))[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '') +
+        (/mathjax|katex/i.test(html) ? '<!-- mathjax -->' : ''); // the extractor looks for this name
+      const zipped = gzipSync(slim);
+      const up = await who.client!.storage.from(BUCKET).upload(path, zipped, { contentType: 'application/gzip', upsert: true });
+      if (up.error) console.error('page copy not stored:', up.error.message);
+      else pageBytes = zipped.length;
+    }
+    return NextResponse.json({ ...article, url: url.href, pageBytes });
+  } catch (e) {
+    if (e instanceof FetchProblem) return fail(e.message, e.status);
+    console.error('extract failed', e);
+    return fail('The page could not be read.', 500);
   }
 }

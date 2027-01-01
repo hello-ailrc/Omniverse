@@ -1,4 +1,8 @@
-import type { Block, Mark, TextRange } from './types';
+import type { Block, Mark, Span, TextRange } from './types';
+
+// Blocks that RSVP and listening pass over: read word by word they make no sense.
+const SILENT = new Set<Block['type']>(['code', 'table', 'math', 'embed', 'hr']);
+export const isSilent = (b: Block) => SILENT.has(b.type);
 
 export type Token = {
   i: number;
@@ -21,6 +25,7 @@ export function buildText(blocks: Block[]): TextModel {
   const tokens: Token[] = [];
   const sentences: Sentence[] = [];
   blocks.forEach((b, block) => {
+    if (isSilent(b)) return;
     const re = /\S+/g;
     let m: RegExpExecArray | null;
     let sentFirst = -1;
@@ -57,6 +62,23 @@ export function buildText(blocks: Block[]): TextModel {
   return { tokens, sentences };
 }
 
+// What was passed over just before this block, such as "image and code", for RSVP and listening.
+export function skippedBefore(blocks: Block[], block: number): string {
+  const names: Partial<Record<Block['type'], string>> = { code: 'code', table: 'table', math: 'formula', img: 'image', embed: 'embed' };
+  const out = new Set<string>();
+  if (blocks[block]?.type === 'img') out.add('image');
+  for (let k = block - 1; k >= 0 && (isSilent(blocks[k]) || (blocks[k].type === 'img' && !blocks[k].text)); k--) {
+    const n = names[blocks[k].type];
+    if (n) out.add(n);
+  }
+  return [...out].reverse().join(' and ');
+}
+
+// Words of a single block, including kinds RSVP skips.
+export function wordRanges(text: string): { start: number; end: number }[] {
+  return [...text.matchAll(/\S+/g)].map((m) => ({ start: m.index!, end: m.index! + m[0].length }));
+}
+
 // The letter the eye should rest on, slightly left of centre for longer words.
 export function pivotIndex(word: string): number {
   const lead = word.match(/^[^\p{L}\p{N}]*/u)?.[0].length ?? 0;
@@ -82,7 +104,7 @@ export function wordDelay(t: Token, wpm: number): number {
   return base * k;
 }
 
-export type Segment = { start: number; end: number; marks: Mark[]; sentence: boolean; word: boolean };
+export type Segment = { start: number; end: number; marks: Mark[]; spans: Span[]; sentence: boolean; word: boolean };
 
 // Cut a block's text into runs that share the same marks and reading-position overlays.
 export function segmentsOf(
@@ -92,11 +114,18 @@ export function segmentsOf(
   word?: TextRange | null,
   from = 0,
   to = textLength,
+  spans: Span[] = [],
 ): Segment[] {
+  const math = spans.filter((s) => s.t === 'math');
   const cuts = new Set<number>([from, to]);
   const add = (n: number) => {
-    if (n > from && n < to) cuts.add(n);
+    // A formula is drawn whole, so it is never cut in the middle.
+    if (n > from && n < to && !math.some((m) => n > m.s && n < m.e)) cuts.add(n);
   };
+  spans.forEach((s) => {
+    add(s.s);
+    add(s.e);
+  });
   marks.forEach((m) => {
     add(m.start);
     add(m.end);
@@ -118,11 +147,19 @@ export function segmentsOf(
       start,
       end,
       marks: marks.filter((m) => m.start < end && m.end > start),
+      spans: spans.filter((s) => s.s < end && s.e > start),
       sentence: !!sentence && sentence.start < end && sentence.end > start,
       word: !!word && word.start < end && word.end > start,
     });
   }
   return out;
+}
+
+// Length of the block text a piece of the page stands for. Drawn formulas count as their TeX.
+function lengthOf(r: Range): number {
+  const part = r.cloneContents();
+  part.querySelectorAll<HTMLElement>('[data-tex]').forEach((e) => e.replaceWith(e.dataset.tex ?? ''));
+  return part.textContent?.length ?? 0;
 }
 
 // Turn the browser's current text selection into ranges inside blocks.
@@ -149,22 +186,29 @@ export function selectionRanges(): TextRange[] {
   for (let k = a; k <= z; k++) {
     const el = all[k];
     const base = Number(el.dataset.off ?? 0);
-    const len = el.textContent?.length ?? 0;
+    const whole = document.createRange();
+    whole.selectNodeContents(el);
+    const len = lengthOf(whole);
     let s = 0;
     let e = len;
     if (k === a) {
       const r = document.createRange();
       r.selectNodeContents(el);
       r.setEnd(range.startContainer, range.startOffset);
-      s = r.toString().length;
+      s = lengthOf(r);
     }
     if (k === z) {
       const r = document.createRange();
       r.selectNodeContents(el);
       r.setEnd(range.endContainer, range.endOffset);
-      e = r.toString().length;
+      e = lengthOf(r);
     }
-    if (e > s) out.push({ block: Number(el.dataset.b), start: base + s, end: base + e });
+    if (e <= s) continue;
+    const block = Number(el.dataset.b);
+    const prev = out[out.length - 1];
+    // Neighbouring table cells make one mark.
+    if (prev && prev.block === block) prev.end = base + e;
+    else out.push({ block, start: base + s, end: base + e });
   }
   return out;
 }
