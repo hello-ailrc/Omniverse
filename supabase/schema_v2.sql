@@ -27,6 +27,9 @@ create table if not exists public.articles (
   primary key (user_id, id)
 );
 
+-- Added later: when an article was put in the archive (0 means still to read).
+alter table public.articles add column if not exists archived_at bigint not null default 0;
+
 create table if not exists public.article_marks (
   user_id      uuid    not null default auth.uid() references auth.users (id) on delete cascade,
   id           text    not null,
@@ -110,3 +113,6 @@ begin
   end if;
 end;
 $$;
+
+-- Let the app see new columns at once.
+notify pgrst, 'reload schema';

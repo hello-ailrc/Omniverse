@@ -151,6 +151,7 @@ export async function syncNow(): Promise<void> {
   running = true;
   setStatus({ state: 'syncing' });
   try {
+    await checkArchive(sb()!);
     await push();
     await pull();
     await refreshPending();
@@ -191,10 +192,33 @@ function chunks<T>(list: T[], size: number): T[][] {
   return out;
 }
 
+// The archive needs a column added after the first version-2 setup. Until the setup SQL is
+// run again everything else still syncs, and the archive stays on each device.
+let canArchive = true;
+let archiveChecked = false;
+const archiveField = (d: Doc) => (canArchive ? { archived_at: d.archivedAt ?? 0 } : {});
+
+async function checkArchive(c: SupabaseClient): Promise<void> {
+  if (archiveChecked) return;
+  const { error } = await c.from(DOCS).select('archived_at').limit(1);
+  // Only a missing column counts: any other trouble is reported by the sync itself.
+  if (error && error.code !== '42703' && error.code !== 'PGRST204') return;
+  canArchive = !error;
+  archiveChecked = canArchive;
+  const waiting = await get<boolean>('sync:archive-waiting');
+  if (!canArchive && !waiting) await set('sync:archive-waiting', true);
+  if (canArchive && waiting) {
+    await store.enqueueArchived();
+    await del('sync:cursor:docs');
+    await del('sync:archive-waiting');
+  }
+}
+
 /* ---------- Sending local changes ---------- */
 
 function docRow(uid: string, d: Doc) {
   return {
+    ...archiveField(d),
     user_id: uid,
     id: d.id,
     title: d.title,
@@ -298,7 +322,7 @@ async function push(): Promise<void> {
       check(
         await c
           .from(DOCS)
-          .update({ pos: d.pos, updated_at: d.updatedAt ?? item.t })
+          .update({ pos: d.pos, ...archiveField(d), updated_at: d.updatedAt ?? item.t })
           .eq('user_id', uid)
           .eq('id', d.id),
       );
@@ -375,6 +399,7 @@ type DocRow = {
   assets: Record<string, Asset>;
   bytes: number;
   content_at: number;
+  archived_at?: number;
   deleted: boolean;
   updated_at: number;
   synced_at: string;
@@ -406,7 +431,7 @@ async function pull(): Promise<void> {
   // Articles: the list first, then the full text only where this device lacks it or has an older version.
   const docs = await pullRows<DocRow>(
     DOCS,
-    'id,title,url,site,byline,saved_at,words,pos,deleted,updated_at,synced_at,excerpt,image,lang,published,issues,assets,bytes,content_at',
+    'id,title,url,site,byline,saved_at,words,pos,deleted,updated_at,synced_at,excerpt,image,lang,published,issues,assets,bytes,content_at' + (canArchive ? ',archived_at' : ''),
     'sync:cursor:docs',
   );
   const missing: string[] = [];
@@ -443,6 +468,7 @@ async function pull(): Promise<void> {
       assets: r.assets ?? {},
       bytes: r.bytes,
       contentAt: Number(r.content_at),
+      ...(r.archived_at !== undefined ? { archivedAt: Number(r.archived_at) } : {}),
       deleted: r.deleted,
       updatedAt: Number(r.updated_at),
     })),

@@ -130,6 +130,59 @@ export function savePosition(id: string, pos: number): Promise<void> {
   });
 }
 
+// Put an article away once it is read, or bring it back.
+export function setArchived(id: string, on: boolean): Promise<void> {
+  return serial(async () => {
+    const doc = await getDoc(id);
+    if (!doc) return;
+    const now = Date.now();
+    const next: Doc = { ...doc, archivedAt: on ? now : 0, updatedAt: now };
+    await set('doc:' + id, next);
+    const index = await listDocs();
+    await set(INDEX, index.map((d) => (d.id === id ? metaOf(next) : d)));
+    await enqueue([['d:' + id, { t: now, op: 'pos' }]]);
+    announce(new Set([id]));
+  });
+}
+
+// For a server that could not store the archive until now: send it again.
+export function enqueueArchived(): Promise<void> {
+  return serial(async () => {
+    const docs = (await listDocs()).filter((d) => d.archivedAt !== undefined);
+    await enqueue(docs.map((d) => ['d:' + d.id, { t: d.updatedAt ?? Date.now(), op: 'pos' }]));
+  });
+}
+
+/* ---------- Search ---------- */
+
+export type Hit = { doc: DocMeta; snippet?: string };
+const texts = new Map<string, { at: number; text: string }>();
+
+// Looks through titles, sources, notes and the full text of every article on this device.
+export async function searchDocs(query: string): Promise<Hit[]> {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const docs = await listDocs();
+  const stale = docs.filter((d) => texts.get(d.id)?.at !== (d.contentAt ?? 0));
+  const full = stale.length ? await getMany<Doc | undefined>(stale.map((d) => 'doc:' + d.id)) : [];
+  stale.forEach((d, i) => texts.set(d.id, { at: d.contentAt ?? 0, text: (full[i]?.blocks ?? []).map((b) => b.text).join(' \n') }));
+  const marks = docs.length ? await getMany<Mark[] | undefined>(docs.map((d) => 'marks:' + d.id)) : [];
+  const hits: (Hit & { rank: number })[] = [];
+  docs.forEach((doc, i) => {
+    const head = [doc.title, doc.site, doc.byline].join(' ').toLowerCase();
+    const notes = (marks[i] ?? []).map((m) => m.note ?? '').join(' \n');
+    const body = texts.get(doc.id)!.text + ' \n' + notes;
+    const low = body.toLowerCase();
+    if (!words.every((w) => head.includes(w) || low.includes(w))) return;
+    const inHead = words.every((w) => head.includes(w));
+    const phrase = low.indexOf(query.trim().toLowerCase());
+    const at = phrase >= 0 ? phrase : Math.max(0, ...words.map((w) => low.indexOf(w)));
+    const snippet = inHead ? undefined : (at > 50 ? '…' : '') + body.slice(Math.max(0, at - 50), at + 110).replace(/\s+/g, ' ').trim() + '…';
+    hits.push({ doc, snippet, rank: inHead ? 0 : phrase >= 0 ? 1 : 2 });
+  });
+  return hits.sort((a, b) => a.rank - b.rank);
+}
+
 export function deleteDoc(id: string): Promise<void> {
   return serial(async () => {
     await dropImages(await getDoc(id));
@@ -247,8 +300,8 @@ export function applyRemoteDocs(rows: RemoteDoc[], blocks: Record<string, Block[
         const fresh = (r.contentAt ?? 0) > (local.contentAt ?? 0) ? blocks[r.id] : undefined;
         const older = (local.updatedAt ?? 0) >= r.updatedAt;
         if (older && !fresh) continue;
-        const { pos, updatedAt } = local;
-        const merged: Doc = { ...local, ...meta, ...(older ? { pos, updatedAt } : {}), blocks: fresh ?? local.blocks };
+        const { pos, updatedAt, archivedAt } = local;
+        const merged: Doc = { ...local, ...meta, ...(older ? { pos, updatedAt, archivedAt } : {}), blocks: fresh ?? local.blocks };
         await set('doc:' + r.id, merged);
         index = [...index.filter((d) => d.id !== r.id), metaOf(merged)];
       } else {

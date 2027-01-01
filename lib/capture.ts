@@ -75,6 +75,22 @@ export async function save(src: Source): Promise<Saved> {
   return run(src, known?.id ?? store.newId());
 }
 
+function textToBlocks(text: string): Block[] {
+  return text
+    .split(/\n\s*\n|\r\n\s*\r\n/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((p) => ({ type: 'p' as const, text: p }));
+}
+
+export async function saveText(title: string, text: string): Promise<string> {
+  const blocks = textToBlocks(text);
+  const id = store.newId();
+  const words = buildText(blocks).tokens.length;
+  await store.saveDoc({ id, title: title.trim() || blocks[0].text.slice(0, 70), site: 'Pasted text', savedAt: Date.now(), words, pos: 0, blocks, contentAt: Date.now() });
+  return id;
+}
+
 export async function readAgain(id: string, stored: boolean): Promise<Saved> {
   const doc = await store.getDoc(id);
   if (!doc?.url) throw new Error('This article has no web address.');

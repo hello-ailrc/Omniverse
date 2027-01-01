@@ -16,13 +16,14 @@ import {
   type MarkStyle,
   type Settings,
   type TextRange,
-  type ThemeName,
 } from '@/lib/types';
 import { useSettings } from '@/lib/useSettings';
 import { ArrowLeft, ArrowRight, Back, Bolt, Close, Copy, Flag, Headphones, Note, Panel, Pencil, Trash } from './icons';
+import Appearance from './Appearance';
 import { FlagButton, StyleSwitch, Swatches } from './MarkBar';
 import Listen from './Listen';
 import { BlockView } from './Rich';
+import ReaderNew from './ReaderNew';
 import Rsvp from './Rsvp';
 
 const NO_MARKS: Mark[] = [];
@@ -181,70 +182,19 @@ function MarkPopup({
   );
 }
 
-const THEMES: { name: ThemeName; label: string; bg: string; fg: string }[] = [
-  { name: 'charcoal', label: 'Charcoal', bg: '#262624', fg: '#ece9e1' },
-  { name: 'gold', label: 'Gold', bg: '#1c1b19', fg: '#ddbf73' },
-  { name: 'light', label: 'Light', bg: '#faf9f5', fg: '#1f1e1c' },
-  { name: 'sepia', label: 'Sepia', bg: '#f3ead7', fg: '#3a2f22' },
-];
+type Update = (p: Partial<Settings>) => void;
 
-function Appearance({ settings, update }: { settings: Settings; update: (p: Partial<Settings>) => void }) {
-  return (
-    <div className="sheet" role="dialog" aria-label="Appearance">
-      <span className="label">Theme</span>
-      <div className="row" style={{ justifyContent: 'flex-start' }}>
-        {THEMES.map((t) => (
-          <button
-            key={t.name}
-            className="theme-btn"
-            aria-pressed={settings.theme === t.name}
-            style={{ background: t.bg, color: t.fg }}
-            onClick={() => update({ theme: t.name })}
-          >
-            {t.label}
-          </button>
-        ))}
-        <button
-          className="theme-btn"
-          aria-pressed={settings.theme === 'custom'}
-          style={{ background: settings.customBg, color: settings.customFg }}
-          onClick={() => update({ theme: 'custom' })}
-        >
-          Custom
-        </button>
-      </div>
-      {settings.theme === 'custom' && (
-        <div className="row">
-          <label htmlFor="cbg">Background</label>
-          <input id="cbg" type="color" value={settings.customBg} onChange={(e) => update({ customBg: e.target.value })} />
-          <label htmlFor="cfg">Text</label>
-          <input id="cfg" type="color" value={settings.customFg} onChange={(e) => update({ customFg: e.target.value })} />
-        </div>
-      )}
-      <div className="row">
-        <label htmlFor="acc">Accent and RSVP focus colour</label>
-        <input id="acc" type="color" value={settings.accent} onChange={(e) => update({ accent: e.target.value })} />
-      </div>
-      <div className="slider">
-        <label htmlFor="fs" className="top">
-          <span>Text size</span>
-          <b>{settings.fontSize}px</b>
-        </label>
-        <input
-          id="fs"
-          type="range"
-          min={15}
-          max={28}
-          value={settings.fontSize}
-          onChange={(e) => update({ fontSize: Number(e.target.value) })}
-        />
-      </div>
-    </div>
-  );
+// Changing version starts the reader afresh, which returns to the saved place.
+export default function Reader({ id }: { id: string }) {
+  const [settings, update, ready] = useSettings();
+  if (!ready) return <main className="library" aria-busy="true" />;
+  return <ReaderCore key={settings.ui + id} id={id} settings={settings} update={update} />;
 }
 
-export default function Reader({ id }: { id: string }) {
-  const [settings, update] = useSettings();
+// Everything the reader does, shared by both versions. Only the drawing differs.
+function ReaderCore({ id, settings, update }: { id: string; settings: Settings; update: Update }) {
+  const v2 = settings.ui === 'v2';
+  const [more, setMore] = useState(false); // version 2: the full pop-up for a mark
   const [doc, setDoc] = useState<Doc | null | undefined>(undefined);
   const [marks, setMarksState] = useState<Mark[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -328,7 +278,7 @@ export default function Reader({ id }: { id: string }) {
 
   const addMarks = useCallback(
     (ranges: TextRange[], color: MarkColor, style: MarkStyle, flag = false) => {
-      if (!doc || ranges.length === 0) return;
+      if (!doc || ranges.length === 0) return null;
       const now = Date.now();
       const made: Mark[] = ranges.map((r, k) => ({
         id: newId(),
@@ -345,6 +295,7 @@ export default function Reader({ id }: { id: string }) {
       }));
       setLocal([...marksRef.current, ...made]);
       putMarks(id, made);
+      return made[0].id;
     },
     [doc, id, setLocal],
   );
@@ -431,6 +382,15 @@ export default function Reader({ id }: { id: string }) {
     if (!m) return;
     const note = window.prompt('Note for this mark', m.note ?? '');
     if (note !== null) patchMark(m.id, { note: note.trim() || undefined });
+  };
+
+  // Version 2: writing a note on selected text marks it first.
+  const beginNote = (): string | null => {
+    if (!pendingRef.current.length) return selectedId;
+    const s = settingsRef.current;
+    const made = addMarks(pendingRef.current, s.armedColor, s.armedStyle);
+    clearSelection();
+    return made;
   };
 
   const copyText = async () => {
@@ -549,6 +509,7 @@ export default function Reader({ id }: { id: string }) {
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) removeSelected();
       else if (e.key === 'Escape') {
         setSelectedId(null);
+        setMore(false);
         setShowLook(false);
       }
     };
@@ -556,9 +517,9 @@ export default function Reader({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [rsvp, pickColor, pickStyle, toggleFlag, removeSelected, selectedId]);
 
-  const scrollToBlock = useCallback((block: number, smooth = true) => {
+  const scrollToBlock = useCallback((block: number, smooth = true, place: ScrollLogicalPosition = 'center') => {
     const el = articleRef.current?.querySelector(`[data-blk="${block}"]`);
-    el?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+    el?.scrollIntoView({ block: place, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
   // Restore the reading position once the article is on screen.
@@ -575,7 +536,12 @@ export default function Reader({ id }: { id: string }) {
       return;
     }
     const t = model.tokens[Math.min(doc.pos, model.tokens.length - 1)];
-    if (t && t.block > 0) scrollToBlock(t.block, false);
+    if (t && t.block > 0) scrollToBlock(t.block, false, 'start');
+    // Started from the home screen with Listen or Speed.
+    const mode = window.location.hash;
+    if (mode === '#listen') setListening(true);
+    if (mode === '#speed') setRsvp(true);
+    if (mode) window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [doc, model, scrollToBlock]);
 
   // Remember how far the reader has scrolled.
@@ -703,7 +669,10 @@ export default function Reader({ id }: { id: string }) {
     setRefreshing(false);
   };
 
-  const onMarkTap = useCallback((markId: string) => setSelectedId((cur) => (cur === markId ? null : markId)), []);
+  const onMarkTap = useCallback((markId: string) => {
+    setMore(false);
+    setSelectedId((cur) => (cur === markId ? null : markId));
+  }, []);
 
   // "Mark this sentence" from the listening panel or RSVP. Uses selected words if there are any.
   const markSentence = useCallback(
@@ -743,6 +712,150 @@ export default function Reader({ id }: { id: string }) {
   const shownStyle = selected ? selected.style : settings.armedStyle;
   const showNotebook = isPhone ? phoneNotebook && !listening : settings.notebook;
   const pct = model.tokens.length ? Math.round(((pos + 1) / model.tokens.length) * 100) : 0;
+
+  const issues = !!doc.issues?.length && (
+              <aside className="issues" aria-label="This save may be incomplete">
+                <strong>This save may be incomplete</strong>
+                <ul>
+                  {doc.issues.map((x) => (
+                    <li key={x.code}>{x.message}</li>
+                  ))}
+                </ul>
+                <p>Open the original and save it with the browser extension to capture the page as you see it.</p>
+                <div className="add-row">
+                  <a className="btn sm" href={doc.url} target="_blank" rel="noopener noreferrer">
+                    Open original
+                  </a>
+                  <button className="btn sm" disabled={refreshing} onClick={() => void refresh(false)}>
+                    {refreshing ? 'Trying' : 'Try again'}
+                  </button>
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setDoc({ ...doc, issues: [] });
+                      void patchDoc(id, () => ({ issues: [] }));
+                    }}
+                  >
+                    It looks fine
+                  </button>
+                </div>
+              </aside>
+            );
+
+  const overlays = (
+    <>
+      {selected && popPos && (!v2 || more) && (
+        <MarkPopup
+          mark={selected}
+          pos={popPos}
+          onColor={pickColor}
+          onStyle={pickStyle}
+          onResize={resizeSelected}
+          onFlag={toggleFlag}
+          onNote={noteSelected}
+          onCopy={copyText}
+          onDelete={removeSelected}
+          onClose={() => setSelectedId(null)}
+        />
+      )}
+
+      {listening && (
+        <Listen
+          compact={v2}
+          doc={doc}
+          model={model}
+          startIdx={pos}
+          settings={settings}
+          update={update}
+          onIdx={onTtsIdx}
+          onMark={markSentence}
+          onClose={(i) => {
+            setListening(false);
+            setTtsIdx(null);
+            moveTo(i);
+          }}
+        />
+      )}
+
+      {rsvp && (
+        <Rsvp
+          quiet={v2}
+          doc={doc}
+          model={model}
+          marks={marks}
+          startIdx={pos}
+          settings={settings}
+          update={update}
+          onMark={markSentence}
+          onClose={(i) => {
+            setRsvp(false);
+            moveTo(i);
+            const t = model.tokens[i];
+            if (t) window.setTimeout(() => scrollToBlock(t.block, false), 50);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            left: '50%',
+            top: 72,
+            transform: 'translateX(-50%)',
+            zIndex: 60,
+            background: 'var(--panel)',
+            border: '1px solid var(--line2)',
+            borderRadius: 10,
+            padding: '10px 14px',
+            fontSize: 14,
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </>
+  );
+
+  if (v2) {
+    return (
+      <ReaderNew
+        doc={doc}
+        marks={marks}
+        marksByBlock={marksByBlock}
+        settings={settings}
+        update={update}
+        articleRef={articleRef}
+        selected={selected}
+        hasPending={hasPending}
+        listening={listening}
+        pos={pos}
+        total={model.tokens.length}
+        sentence={ttsSent}
+        word={ttsTok}
+        refreshing={refreshing}
+        onSelect={setSelectedId}
+        onMarkTap={onMarkTap}
+        onJump={jumpTo}
+        onColor={pickColor}
+        onBeginNote={beginNote}
+        onNote={(markId, note) => patchMark(markId, { note: note.trim() || undefined })}
+        onMore={() => setMore(true)}
+        more={more}
+        onListen={() => setListening(true)}
+        onSpeed={() => {
+          setListening(false);
+          setRsvp(true);
+        }}
+        onExport={exportMarks}
+        onRefresh={refresh}
+        issues={issues}
+      >
+        {overlays}
+      </ReaderNew>
+    );
+  }
 
   return (
     <div className={'reader' + (settings.penMode ? ' pen-on' : '') + (listening ? ' is-listening' : '')}>
@@ -833,34 +946,7 @@ export default function Reader({ id }: { id: string }) {
                 {doc.byline}
               </p>
             )}
-            {!!doc.issues?.length && (
-              <aside className="issues" aria-label="This save may be incomplete">
-                <strong>This save may be incomplete</strong>
-                <ul>
-                  {doc.issues.map((x) => (
-                    <li key={x.code}>{x.message}</li>
-                  ))}
-                </ul>
-                <p>Open the original and save it with the browser extension to capture the page as you see it.</p>
-                <div className="add-row">
-                  <a className="btn sm" href={doc.url} target="_blank" rel="noopener noreferrer">
-                    Open original
-                  </a>
-                  <button className="btn sm" disabled={refreshing} onClick={() => void refresh(false)}>
-                    {refreshing ? 'Trying' : 'Try again'}
-                  </button>
-                  <button
-                    className="btn sm"
-                    onClick={() => {
-                      setDoc({ ...doc, issues: [] });
-                      void patchDoc(id, () => ({ issues: [] }));
-                    }}
-                  >
-                    It looks fine
-                  </button>
-                </div>
-              </aside>
-            )}
+            {issues}
             {doc.blocks.map((b, i) => (
               <BlockView
                 key={i}
@@ -904,75 +990,7 @@ export default function Reader({ id }: { id: string }) {
         )}
       </div>
 
-      {selected && popPos && (
-        <MarkPopup
-          mark={selected}
-          pos={popPos}
-          onColor={pickColor}
-          onStyle={pickStyle}
-          onResize={resizeSelected}
-          onFlag={toggleFlag}
-          onNote={noteSelected}
-          onCopy={copyText}
-          onDelete={removeSelected}
-          onClose={() => setSelectedId(null)}
-        />
-      )}
-
-      {listening && (
-        <Listen
-          doc={doc}
-          model={model}
-          startIdx={pos}
-          settings={settings}
-          update={update}
-          onIdx={onTtsIdx}
-          onMark={markSentence}
-          onClose={(i) => {
-            setListening(false);
-            setTtsIdx(null);
-            moveTo(i);
-          }}
-        />
-      )}
-
-      {rsvp && (
-        <Rsvp
-          doc={doc}
-          model={model}
-          marks={marks}
-          startIdx={pos}
-          settings={settings}
-          update={update}
-          onMark={markSentence}
-          onClose={(i) => {
-            setRsvp(false);
-            moveTo(i);
-            const t = model.tokens[i];
-            if (t) window.setTimeout(() => scrollToBlock(t.block, false), 50);
-          }}
-        />
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          style={{
-            position: 'fixed',
-            left: '50%',
-            top: 72,
-            transform: 'translateX(-50%)',
-            zIndex: 60,
-            background: 'var(--panel)',
-            border: '1px solid var(--line2)',
-            borderRadius: 10,
-            padding: '10px 14px',
-            fontSize: 14,
-          }}
-        >
-          {toast}
-        </div>
-      )}
+      {overlays}
     </div>
   );
 }

@@ -50,6 +50,7 @@ export type DocMeta = {
   issues?: Issue[];
   bytes?: number; // storage used by the page copy and images
   contentAt?: number; // when the text was last extracted
+  archivedAt?: number; // when it was put away; 0 or missing means still to read
 };
 
 export type Doc = DocMeta & { blocks: Block[]; assets?: Record<string, Asset> };
@@ -113,7 +114,11 @@ export function swatchVar(color: MarkColor, style: MarkStyle): string {
 
 export type ThemeName = 'charcoal' | 'gold' | 'light' | 'sepia' | 'custom';
 
+// Which interface to show. Both work on the same library.
+export type UiVersion = 'v1' | 'v2';
+
 export type Settings = {
+  ui: UiVersion;
   theme: ThemeName;
   customBg: string;
   customFg: string;
@@ -132,6 +137,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
+  ui: 'v2',
   theme: 'charcoal',
   customBg: '#1c1b19',
   customFg: '#ddbf73',

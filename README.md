@@ -23,13 +23,22 @@ Then open http://localhost:3000.
 - RSVP with a context strip, focus letter, sentence and 10-word seek, speed and words-at-a-time controls, "mark this sentence", and an optional voice that reads along.
 - Listening with the device's built-in voices, a Now Reading panel (sentence or RSVP view), sentence and 5-second seek, speed and voice controls.
 
+## Two versions of the interface
+
+Version 1 is the original. Version 2 is quieter: it asks how long you have, suggests one article, and keeps the tools out of sight until you need them. Both use the same library, marks and reading position, so you can switch at any time, even in the middle of an article.
+
+- In version 1: the V1/V2 switch beside "Library", or under Aa while reading.
+- In version 2: the switch at the foot of the home screen, or under Aa.
+
+The choice is kept per device. The archive belongs to version 2, and version 1 lists every article. `components/Library.tsx` draws version 1's library, `components/Home.tsx` and `components/ReaderNew.tsx` draw version 2, and `components/Reader.tsx` holds the reading logic they share.
+
 ## Sync between devices
 
 Articles, marks, notes, flags and reading position sync through Supabase. Each device keeps a full copy and works offline; changes are sent when it is back online, and the most recent change wins. Appearance settings stay per device.
 
 Setup, once:
 
-1. In Supabase, run `supabase/schema_v2.sql` in the SQL Editor. (`schema.sql` belongs to the first version; its tables are no longer used, and nothing deletes them.)
+1. In Supabase, run `supabase/schema_v2.sql` in the SQL Editor. Run it again after an update that changes it; that is always safe. (`schema.sql` belongs to the first version; its tables are no longer used, and nothing deletes them.)
 2. In Supabase, set Authentication > URL Configuration > Site URL to the app's address.
 3. In Vercel, add the environment variables `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (the anon key also works, as `NEXT_PUBLIC_SUPABASE_ANON_KEY`), then redeploy.
 4. In the app, tap Sign in in the library, create an account, confirm the email, and sign in on each device.

@@ -4,11 +4,13 @@ import { loadSettings, saveSettings } from './store';
 import { DEFAULT_SETTINGS, type Settings } from './types';
 
 // Reads the saved settings and applies the theme to the page.
-export function useSettings(): [Settings, (patch: Partial<Settings>) => void] {
+export function useSettings(): [Settings, (patch: Partial<Settings>) => void, boolean] {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [ready, setReady] = useState(false); // false until this device's choices are read
 
   useEffect(() => {
     setSettings(loadSettings());
+    setReady(true);
   }, []);
 
   useEffect(() => {
@@ -33,5 +35,5 @@ export function useSettings(): [Settings, (patch: Partial<Settings>) => void] {
     });
   }, []);
 
-  return [settings, update];
+  return [settings, update, ready];
 }

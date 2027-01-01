@@ -16,6 +16,7 @@ export default function Rsvp({
   update,
   onMark,
   onClose,
+  quiet = false,
 }: {
   doc: Doc;
   model: TextModel;
@@ -25,6 +26,7 @@ export default function Rsvp({
   update: (p: Partial<Settings>) => void;
   onMark: (range: TextRange, color: MarkColor) => void;
   onClose: (i: number) => void;
+  quiet?: boolean; // version 2 hides everything but the word while it runs
 }) {
   const { tokens, sentences } = model;
   const last = Math.max(0, tokens.length - 1);
@@ -148,7 +150,7 @@ export default function Rsvp({
   const blockMarks = marks.filter((m) => m.block === tok.block);
 
   return (
-    <div className="rsvp" role="dialog" aria-label="RSVP">
+    <div className={'rsvp' + (quiet ? ' quiet' : '') + (playing ? ' playing' : '')} role="dialog" aria-label="RSVP">
       <header className="topbar">
         <div className="group" style={{ flex: 1 }}>
           <button className="icon-btn" aria-label="Close RSVP and return to the article" onClick={() => onClose(idx)}>

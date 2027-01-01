@@ -76,12 +76,12 @@ export default function SyncPanel() {
   return (
     <>
       <button
-        className={'sync-btn' + (s.state === 'error' ? ' bad' : '')}
+        className={`sync-btn is-${s.state}${s.state === 'error' ? ' bad' : ''}`}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
         <Cloud />
-        {label(s)}
+        <span>{label(s)}</span>
       </button>
 
       {open && (

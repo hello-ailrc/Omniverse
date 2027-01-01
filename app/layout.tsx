@@ -5,6 +5,7 @@ import '@fontsource-variable/source-serif-4/wght-italic.css';
 import '@fontsource-variable/jetbrains-mono';
 import 'katex/dist/katex.min.css';
 import './globals.css';
+import './v2.css';
 import SyncBoot from '@/components/SyncBoot';
 
 export const metadata: Metadata = {
